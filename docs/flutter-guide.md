@@ -87,3 +87,26 @@ Admin juga menerima "PIN master digunakan" dan "Paket masuk tanpa data".
 - **Persetujuan:** baca `users` dengan `where('status', isEqualTo: 'pending').orderBy('createdAt')`, lalu setujui/tolak dengan `PATCH /api/admin/users/{uid}` (`{"status": "active"}` atau `{"status": "inactive"}`).
 - **Kelola penghuni:** ubah nama/kamar dengan `PATCH` yang sama; nonaktifkan penghuni yang pindah (PIN aktifnya otomatis dicabut).
 - Boleh ada lebih dari satu admin. Admin dibuat **manual** di konsol Firebase (`role: "admin"`, `status: "active"`); tidak ada endpoint untuk menjadikan seseorang admin.
+
+## Hak baca klien (ringkasan `firestore.rules`)
+| Koleksi | Penghuni | Admin | Catatan |
+|---|---|---|---|
+| `users/{uid}` | hanya profil sendiri | **semua profil** | penghuni boleh `update` hanya field `fcmTokens` miliknya |
+| `packages` | hanya `residentId == uid` | **semua paket** | paket dari sensor (`residentId: null`) hanya terlihat admin |
+| `accessLogs` | hanya `userId == uid` | **semua log** | |
+| `boxes/{id}` | baca (setelah login) | baca | status `online`, `lastSeen` |
+| `pins` | tidak bisa | tidak bisa | hanya server |
+
+Mengelola penghuni (admin): query `users` dengan `where('role', isEqualTo: 'resident')`, lalu pisahkan `pending` / `active` / `inactive` dari field `status` di klien. Daftar tunggu diurutkan `createdAt` dengan `where('status', isEqualTo: 'pending')` (indeks sudah ada).
+
+## Tipe data di Dart
+- Field waktu di Firestore (`createdAt`, `storedAt`, `pickedAt`, `at`, `syncedAt`, `lastSeen`) bertipe `Timestamp` → pakai `.toDate()`.
+- Respons `POST /pins/redeem`: `expiresAt` adalah **epoch milidetik (int)** dalam JSON, bukan Timestamp.
+- Paket menyimpan `photoPath` (bukan URL). `hasPhoto = photoPath != null`; URL diambil lewat `GET /packages/{id}/photo` (404 jika tidak ada foto).
+- Nama field ekspedisi di dokumen paket adalah `courier`.
+
+## Transparansi: siapa membuka kotak
+Keputusan: nama pembuka kotak terlihat oleh semua penghuni, tanpa data lain (PIN, ID, sensor).
+- **Notifikasi:** judul "Kotak paket dibuka", isi `"<label> telah membuka kotak paket."` (mis. "Yoga A. · Kamar 01 telah membuka kotak paket."), `data: {boxId}`.
+- **Riwayat (layar "Aktivitas kotak")** untuk penghuni aktif dan admin: `FirebaseFirestore.instance.collection('boxActivity').orderBy('at', descending: true).limit(50).snapshots()`. Field: `actorLabel`, `type` (`opened` / `opened_admin`), `at` (Timestamp). Tampilkan "<actorLabel> membuka kotak" + waktu.
+- Riwayat pribadi tetap dari `accessLogs` (hanya milik sendiri; admin melihat semua).

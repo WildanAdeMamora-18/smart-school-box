@@ -53,6 +53,7 @@ async function onEvent(boxId, data) {
     case 'open_user':
       return onUserOpen(boxId, userId, at);
     case 'open_master':
+      await store.addBoxActivity({ boxId, type: 'opened_admin', actorLabel: 'Admin', at });
       return notifyAdmins('PIN master digunakan', `Kotak ${boxId} dibuka dengan PIN master.`);
     case 'package_in':
       return onPackageIn(boxId);
@@ -63,7 +64,10 @@ async function onEvent(boxId, data) {
 async function onUserOpen(boxId, userId, at) {
   if (!userId) return;
   const opener = await store.getResident(userId);
-  const label = opener?.label ?? 'penghuni';
+  const label = opener?.label ?? 'Penghuni';
+
+  // Riwayat terbuka untuk semua penghuni aktif (transparansi): hanya nama pembuka, tanpa PIN/ID.
+  await store.addBoxActivity({ boxId, type: 'opened', actorLabel: label, at });
 
   await store.markPickedForUser(userId, at, boxId);
 
@@ -71,7 +75,7 @@ async function onUserOpen(boxId, userId, at) {
   const owners = await store.pendingOwners(boxId, userId);
   await Promise.all(
     owners.map((owner) =>
-      store.notify(owner, { title: 'Kotak paket dibuka', body: `Kotak dibuka oleh ${label}.`, data: { boxId } }),
+      store.notify(owner, { title: 'Kotak paket dibuka', body: `${label} telah membuka kotak paket.`, data: { boxId } }),
     ),
   );
 }

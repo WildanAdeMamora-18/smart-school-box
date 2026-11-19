@@ -265,6 +265,12 @@ export const firebaseStore = {
     }
   },
 
+  // Aktivitas pembukaan kotak yang boleh dibaca semua penghuni aktif: hanya label pembuka dan waktu.
+  async addBoxActivity({ boxId, type, actorLabel, at }) {
+    init();
+    await db.collection('boxActivity').add({ boxId, type, actorLabel, at: Timestamp().fromMillis(at) });
+  },
+
   async setBoxStatus(boxId, online) {
     init();
     await db.collection('boxes').doc(boxId).set(

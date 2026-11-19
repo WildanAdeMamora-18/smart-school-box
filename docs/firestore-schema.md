@@ -52,3 +52,6 @@ PIN asli tidak pernah disimpan.
 - `accessLogs/{eventId}`: id dokumen = `eventId` dari kotak (menjamin tidak ada log ganda); `at` dan `syncedAt` bertipe timestamp.
 - `packages`: `status` bergerak `waiting` → `stored` (sensor mendeteksi paket masuk) → `picked`. Paket yang masuk tanpa input kurir dibuat server dengan `source: "sensor"` dan `residentId: null`. Paket `waiting` hanya dicocokkan dengan sensor dalam 2 jam.
 - `users`: dibuat oleh server lewat `POST /api/users/register`. Admin pertama dibuat **manual** di konsol dengan `role: "admin"` dan `status: "active"`. Profil penghuni yang dibuat manual juga wajib berstatus `active`. Daftar `pending` untuk admin: query `status == "pending"` diurutkan `createdAt` (memakai indeks di `firestore.indexes.json`).
+
+## `boxActivity/{id}` (riwayat pembukaan kotak, terbuka untuk penghuni aktif)
+`boxId`, `type` (`opened` = dibuka penghuni, `opened_admin` = dibuka admin dengan PIN master), `actorLabel` (mis. "Yoga A. · Kamar 01"; "Admin" untuk PIN master), `at` (timestamp). Sengaja tanpa `userId`, PIN, hash, atau data sensor. Percobaan PIN gagal tidak dicatat di sini.

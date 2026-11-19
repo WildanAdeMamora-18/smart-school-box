@@ -199,6 +199,10 @@ export const memoryStore = {
     return true;
   },
 
+  async addBoxActivity({ boxId, type, actorLabel, at }) {
+    console.log(`[aktivitas] ${actorLabel} → ${type} (${boxId}, ${new Date(at).toISOString()})`);
+  },
+
   async setBoxStatus(boxId, online) {
     boxes.set(boxId, { online, lastSeen: Date.now() });
   },

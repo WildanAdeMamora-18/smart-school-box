@@ -12,6 +12,11 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
+    function isActiveResident() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
     // Profil penghuni. Dibuat dan diubah oleh server; klien hanya boleh
     // memperbarui daftar token notifikasi miliknya sendiri.
     match /users/{uid} {
@@ -36,6 +41,13 @@ service cloud.firestore {
     // Status kotak: semua pengguna yang login boleh melihat.
     match /boxes/{boxId} {
       allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Riwayat pembukaan kotak (transparansi): penghuni aktif dan admin boleh membaca.
+    // Isinya hanya label pembuka dan waktu; ditulis server.
+    match /boxActivity/{activityId} {
+      allow read: if signedIn() && (isAdmin() || isActiveResident());
       allow write: if false;
     }
 
