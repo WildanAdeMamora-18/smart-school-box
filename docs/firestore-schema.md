@@ -10,7 +10,9 @@ klien Flutter hanya membaca sesuai `firestore.rules`.
 | `label` | string | label tampil di dropdown kurir (mis. "Kamar 12" / inisial) |
 | `room` | string | nomor kamar |
 | `role` | string | `resident` \| `admin` |
-| `active` | bool | penghuni aktif |
+| `status` | string | `pending` (baru daftar) | `active` | `inactive` (ditolak/nonaktif). Akun tanpa status `active` ditolak |
+| `email` | string | dari akun Firebase Auth |
+| `createdAt` / `updatedAt` | timestamp | |
 | `fcmTokens` | array<string> | token notifikasi (boleh diperbarui klien) |
 
 ## `packages/{id}`
@@ -49,3 +51,4 @@ PIN asli tidak pernah disimpan.
 - `pins`: `hash`, `userId` (null untuk master), `type`, `boxId`, `expiresAt` (epoch ms atau null), `active` (bool), `usedAt?`, `revokedAt?`, `createdAt`.
 - `accessLogs/{eventId}`: id dokumen = `eventId` dari kotak (menjamin tidak ada log ganda); `at` dan `syncedAt` bertipe timestamp.
 - `packages`: `status` bergerak `waiting` → `stored` (sensor mendeteksi paket masuk) → `picked`. Paket yang masuk tanpa input kurir dibuat server dengan `source: "sensor"` dan `residentId: null`. Paket `waiting` hanya dicocokkan dengan sensor dalam 2 jam.
+- `users`: dibuat oleh server lewat `POST /api/users/register`. Admin pertama dibuat **manual** di konsol dengan `role: "admin"` dan `status: "active"`. Profil penghuni yang dibuat manual juga wajib berstatus `active`. Daftar `pending` untuk admin: query `status == "pending"` diurutkan `createdAt` (memakai indeks di `firestore.indexes.json`).
