@@ -8,15 +8,21 @@ import { HttpError } from '../errors.js';
 
 export const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../uploads');
 
-const residents = [
-  { id: 'demo-001', label: 'Rina A. · Kamar 01' },
-  { id: 'demo-002', label: 'Dimas P. · Kamar 02' },
-  { id: 'demo-003', label: 'Salsa N. · Kamar 03' },
-  { id: 'demo-004', label: 'Bagas R. · Kamar 04' },
-  { id: 'demo-005', label: 'Nadia F. · Kamar 05' },
-  { id: 'demo-006', label: 'Fikri H. · Kamar 06' },
+const seed = (id, name, room) => ({
+  id, name, room, role: 'resident', status: 'active',
+  label: `${name.split(' ')[0]} ${name.split(' ').at(-1)[0]}. · Kamar ${room}`,
+  fcmTokens: [],
+});
+
+const users = [
+  seed('demo-001', 'Rina Aulia', '01'),
+  seed('demo-002', 'Dimas Pratama', '02'),
+  seed('demo-003', 'Salsa Nuraini', '03'),
+  seed('demo-004', 'Bagas Ramadhan', '04'),
+  seed('demo-005', 'Nadia Fitri', '05'),
+  seed('demo-006', 'Fikri Hakim', '06'),
+  { id: 'demo-admin', name: 'Admin', label: 'Admin', room: null, role: 'admin', status: 'active', fcmTokens: [] },
 ];
-const admins = [{ id: 'demo-admin', label: 'Admin' }];
 const WAITING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 const packages = [];
@@ -25,29 +31,61 @@ const logs = new Map();
 const boxes = new Map();
 
 const isLive = (pin, now = Date.now()) => pin.active && (pin.expiresAt === null || pin.expiresAt > now);
+const publicUser = ({ id, name, room, label, role, status }) => ({ id, name, room, label, role, status });
+const tokenId = (token) => (token.startsWith('demo:') ? token.slice(5) : '');
 
 export const memoryStore = {
   mode: 'demo (memori)',
 
   // Token demo: "demo:<id>" (mis. demo:demo-001 atau demo:demo-admin).
   async verifyToken(token) {
-    const id = token.startsWith('demo:') ? token.slice(5) : '';
-    const resident = residents.find((r) => r.id === id);
-    if (resident) return { uid: id, role: 'resident', label: resident.label };
-    if (admins.some((a) => a.id === id)) return { uid: id, role: 'admin', label: 'Admin' };
-    throw new HttpError(401, 'Token tidak valid.');
+    const user = users.find((u) => u.id === tokenId(token));
+    if (!user) throw new HttpError(401, 'Token tidak valid.');
+    if (user.status === 'pending') throw new HttpError(403, 'Akun menunggu persetujuan admin.');
+    if (user.status !== 'active') throw new HttpError(403, 'Akun tidak aktif.');
+    return { uid: user.id, role: user.role, label: user.label };
+  },
+
+  // Untuk pendaftaran: id demo baru (huruf kecil, angka, strip) diterima walau belum punya profil.
+  async verifyIdentity(token) {
+    const id = tokenId(token);
+    if (!/^[a-z0-9-]{3,32}$/.test(id)) throw new HttpError(401, 'Token tidak valid.');
+    return { uid: id, email: `${id}@demo.local`, emailVerified: true };
   },
 
   async listResidents() {
-    return residents;
+    return users.filter((u) => u.role === 'resident' && u.status === 'active').map((u) => ({ id: u.id, label: u.label }));
   },
 
   async getResident(id) {
-    return residents.find((r) => r.id === id) ?? null;
+    const user = users.find((u) => u.id === id && u.role === 'resident' && u.status === 'active');
+    return user ? { id: user.id, label: user.label, fcmTokens: user.fcmTokens } : null;
+  },
+
+  async getUser(id) {
+    const user = users.find((u) => u.id === id);
+    return user ? publicUser(user) : null;
+  },
+
+  async createResidentProfile({ uid, name, room, label }) {
+    const existing = users.find((u) => u.id === uid);
+    if (existing) return { created: false, profile: publicUser(existing) };
+    const user = { id: uid, name, room, label, role: 'resident', status: 'pending', fcmTokens: [] };
+    users.push(user);
+    return { created: true, profile: publicUser(user) };
+  },
+
+  // Hanya penghuni; admin dikelola manual. Mengembalikan null bila tidak ditemukan.
+  async updateResident(uid, patch) {
+    const user = users.find((u) => u.id === uid && u.role === 'resident');
+    if (!user) return null;
+    const before = user.status;
+    Object.assign(user, patch);
+    return { profile: publicUser(user), previousStatus: before, fcmTokens: user.fcmTokens };
   },
 
   async listAdmins() {
-    return admins;
+    return users.filter((u) => u.role === 'admin' && u.status !== 'inactive');
   },
 
   async createPackage({ residentId, courier, trackingNumber, boxId, photo }) {
@@ -77,6 +115,11 @@ export const memoryStore = {
     };
     packages.push(pkg);
     return pkg;
+  },
+
+  async getPackagePhoto(id) {
+    const p = packages.find((x) => x.id === id);
+    return p ? { residentId: p.residentId, url: p.photoUrl } : null;
   },
 
   // Paket "waiting" tertua (maks. 2 jam) dianggap sudah masuk; kalau tidak ada, dibuat catatan dari sensor.
@@ -115,7 +158,7 @@ export const memoryStore = {
       packages.filter((p) => p.boxId === boxId && p.status === 'stored' && p.residentId && p.residentId !== excludeId)
         .map((p) => p.residentId),
     );
-    return residents.filter((r) => ids.has(r.id));
+    return users.filter((u) => ids.has(u.id));
   },
 
   async listActivePins(boxId) {

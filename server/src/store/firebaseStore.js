@@ -35,13 +35,19 @@ export const firebaseStore = {
       throw new HttpError(401, 'Token tidak valid atau kedaluwarsa.');
     }
     const doc = await db.collection('users').doc(decoded.uid).get();
-    if (!doc.exists || doc.get('active') === false) throw new HttpError(403, 'Akun tidak aktif.');
+    if (!doc.exists) throw new HttpError(403, 'Profil belum terdaftar.');
+    const status = doc.get('status');
+    const role = doc.get('role');
+    if (role === 'resident' && status === 'pending') throw new HttpError(403, 'Akun menunggu persetujuan admin.');
+    if ((role === 'resident' && status !== 'active') || (role === 'admin' && status === 'inactive')) {
+      throw new HttpError(403, 'Akun tidak aktif.');
+    }
     return { uid: decoded.uid, role: doc.get('role'), label: label(doc) };
   },
 
   async listResidents() {
     init();
-    const snap = await db.collection('users').where('role', '==', 'resident').where('active', '==', true).get();
+    const snap = await db.collection('users').where('role', '==', 'resident').where('status', '==', 'active').get();
     return snap.docs
       .map((d) => ({ id: d.id, label: label(d) }))
       .sort((a, b) => a.label.localeCompare(b.label, 'id'));
@@ -50,14 +56,66 @@ export const firebaseStore = {
   async getResident(id) {
     init();
     const doc = await db.collection('users').doc(id).get();
-    if (!doc.exists || doc.get('role') !== 'resident' || doc.get('active') === false) return null;
+    if (!doc.exists || doc.get('role') !== 'resident' || doc.get('status') !== 'active') return null;
     return asUser(doc);
   },
 
   async listAdmins() {
     init();
     const snap = await db.collection('users').where('role', '==', 'admin').get();
-    return snap.docs.map(asUser);
+    return snap.docs.filter((d) => d.get('status') !== 'inactive').map(asUser);
+  },
+
+  // Hanya memastikan token valid; akun belum tentu punya profil (untuk pendaftaran).
+  async verifyIdentity(token) {
+    init();
+    try {
+      const decoded = await admin.auth().verifyIdToken(token);
+      return { uid: decoded.uid, email: decoded.email ?? null, emailVerified: decoded.email_verified === true };
+    } catch {
+      throw new HttpError(401, 'Token tidak valid atau kedaluwarsa.');
+    }
+  },
+
+  async getUser(id) {
+    init();
+    const doc = await db.collection('users').doc(id).get();
+    if (!doc.exists) return null;
+    return {
+      id: doc.id, name: doc.get('name'), room: doc.get('room'), label: label(doc),
+      role: doc.get('role'), status: doc.get('status'),
+    };
+  },
+
+  async createResidentProfile({ uid, name, room, label: displayLabel, email }) {
+    init();
+    try {
+      await db.collection('users').doc(uid).create({
+        name, room, label: displayLabel, email, role: 'resident', status: 'pending', fcmTokens: [],
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch (err) {
+      if (err.code === 6) return { created: false, profile: await this.getUser(uid) }; // sudah ada
+      throw err;
+    }
+    return { created: true, profile: { id: uid, name, room, label: displayLabel, role: 'resident', status: 'pending' } };
+  },
+
+  async updateResident(uid, patch) {
+    init();
+    const ref = db.collection('users').doc(uid);
+    const before = await ref.get();
+    if (!before.exists || before.get('role') !== 'resident') return null;
+    await ref.update({ ...patch, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    const after = await ref.get();
+    return {
+      profile: {
+        id: uid, name: after.get('name'), room: after.get('room'), label: label(after),
+        role: 'resident', status: after.get('status'),
+      },
+      previousStatus: before.get('status'),
+      fcmTokens: after.get('fcmTokens') || [],
+    };
   },
 
   async createPackage({ residentId, courier, trackingNumber, boxId, photo }) {
@@ -86,6 +144,19 @@ export const firebaseStore = {
     };
     await ref.set(data);
     return { id: ref.id, ...data, createdAt: new Date().toISOString() };
+  },
+
+  // URL foto bertanda tangan, berlaku 15 menit. Pemeriksaan pemilik dilakukan oleh route.
+  async getPackagePhoto(id) {
+    init();
+    const doc = await db.collection('packages').doc(id).get();
+    if (!doc.exists) return null;
+    const path = doc.get('photoPath');
+    let url = null;
+    if (path) {
+      [url] = await bucket.file(path).getSignedUrl({ action: 'read', expires: Date.now() + 15 * 60 * 1000 });
+    }
+    return { residentId: doc.get('residentId'), url };
   },
 
   // Paket "waiting" tertua (maks. 2 jam) dianggap sudah masuk; kalau tidak ada, dibuat catatan dari sensor.

@@ -3,7 +3,8 @@ import multer from 'multer';
 import { config } from '../config.js';
 import { HttpError } from '../errors.js';
 import { parsePackageInput } from '../validate.js';
-import { packageIpLimiter, perResidentLimiter } from '../middleware/rateLimit.js';
+import { packageIpLimiter, perResidentLimiter, readLimiter } from '../middleware/rateLimit.js';
+import { requireUser } from '../middleware/auth.js';
 import { store } from '../store/index.js';
 
 export const packagesRouter = Router();
@@ -35,6 +36,18 @@ packagesRouter.post('/', packageIpLimiter, upload.single('photo'), perResidentLi
       hasPhoto: Boolean(input.photo),
       createdAt: pkg.createdAt,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// URL foto paket sementara. Hanya penerima paket atau admin; selain itu 404 agar keberadaan paket tidak bocor.
+packagesRouter.get('/:id/photo', requireUser, readLimiter, async (req, res, next) => {
+  try {
+    const photo = await store.getPackagePhoto(req.params.id);
+    const allowed = photo && (req.user.role === 'admin' || photo.residentId === req.user.uid);
+    if (!allowed || !photo.url) throw new HttpError(404, 'Foto tidak ditemukan.');
+    res.json({ url: photo.url, expiresInSec: 900 });
   } catch (err) {
     next(err);
   }

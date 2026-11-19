@@ -6,6 +6,7 @@ import { uploadsDir } from './store/memoryStore.js';
 import { metaRouter } from './routes/meta.js';
 import { packagesRouter } from './routes/packages.js';
 import { pinsRouter } from './routes/pins.js';
+import { usersRouter } from './routes/users.js';
 import { mqtt } from './mqtt/client.js';
 import { handleBoxMessage } from './mqtt/handlers.js';
 
@@ -29,6 +30,7 @@ app.get('/', (_req, res) => {
 app.use('/api', metaRouter);
 app.use('/api/packages', packagesRouter);
 app.use('/api', pinsRouter);
+app.use('/api', usersRouter);
 
 // Foto demo disajikan dari disk hanya di mode demo.
 if (!config.useFirebase) app.use('/uploads', express.static(uploadsDir));
