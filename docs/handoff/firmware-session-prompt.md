@@ -19,6 +19,8 @@ docs/mqtt-protocol.md:
 - Sinkronisasi lewat MQTT (pin/add, pin/revoke, master/set, sync) + status online dengan Last Will.
 - Antrean event offline yang tahan mati listrik (flash), dikirim ulang dengan eventId unik.
 - Jam: NTP saat online; jika jam belum valid setelah reboot, tolak semua PIN penghuni, hanya PIN master.
+- Durasi PIN diatur admin hingga 24 jam (ttlSec 300-86400, jangan diasumsikan 30 menit): simpan daftar PIN
+  di flash agar tahan reboot, pertimbangkan modul RTC DS3231, validasi expiresAt secara lokal.
 - Lockout setelah beberapa kali PIN salah, buzzer, kunci solenoid dengan timeout aman.
 - Event sensor: package_in (HC-SR04), door_closed (sensor magnetik), jarak sebelum/sesudah dibuka.
 - Referensi perilaku: server/dev/fake-box.js (simulator yang sudah teruji terhadap server).

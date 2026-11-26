@@ -15,9 +15,10 @@ Header: `Authorization: Bearer <Firebase ID token>` (mode demo: `demo:<id penghu
 
 | Endpoint | Fungsi |
 |---|---|
-| `POST /pins/redeem` | buat PIN 6 digit, berlaku 30 menit, sekali pakai → `{pin, expiresAt, expiresInSec}`. Maks 6 kali per jam. PIN lama penghuni otomatis dicabut |
+| `POST /pins/redeem` | buat PIN 6 digit, durasi sesuai pengaturan admin (bawaan 30 menit, 5–1440 menit), sekali pakai → `{pin, expiresAt, expiresInSec}`. Maks 6 kali per jam. PIN lama penghuni otomatis dicabut |
+| `GET /pin-settings` | durasi PIN yang berlaku saat ini dan batasnya → `{ttlMinutes, minMinutes: 5, maxMinutes: 1440}`. Penghuni aktif atau admin. Slider di aplikasi sebaiknya mengikuti `minMinutes`/`maxMinutes` dari sini |
 
-| `GET /packages/{id}/photo` | URL foto sementara (15 menit) → `{url, expiresInSec}`. Hanya penerima paket atau admin; selain itu 404 |
+| `GET /packages/{id}/photo` | URL foto sementara (15 menit) → `{url, expiresInSec}`; `url` bisa **relatif terhadap base URL API** (diawali `/`), gabungkan dengan base URL bila perlu. Hanya penerima paket atau admin; selain itu 404 |
 
 ## Pendaftaran penghuni (aplikasi Flutter)
 Header: `Authorization: Bearer <Firebase ID token>`. Akun harus sudah login dan **email terverifikasi**; profil belum perlu ada.
@@ -32,6 +33,7 @@ Siklus status: `pending` → (admin) `active` atau `inactive` (ditolak); `active
 | Endpoint | Fungsi |
 |---|---|
 | `PATCH /admin/users/{uid}` | body salah satu atau gabungan: `{status: "active"|"inactive", name, room}`. Menyetujui, menolak, menonaktifkan, atau mengubah data penghuni → profil terbaru. Menonaktifkan otomatis mencabut PIN aktifnya (termasuk di kotak) dan mengirim notifikasi ke penghuni. Peran tidak bisa diubah; target harus penghuni (404 untuk admin). Daftar penghuni `pending` dibaca langsung dari Firestore |
+| `PATCH /admin/pin-settings` | body `{"ttlMinutes": 120}` (bilangan bulat 5–1440; string atau desimal ditolak) → `{ttlMinutes}`. Berlaku untuk PIN yang dibuat **setelah** ini; PIN yang sudah terbit tidak berubah. 400 `Durasi PIN harus antara 5 dan 1440 menit.`, 403 bukan admin, 429 maks 10 per jam |
 | `POST /admin/master-pin` | body `{ "pin": "12345678" }` (8 digit) atau `{}` untuk PIN acak yang dikembalikan sekali → `{pin}` / `{ok:true}`. Maks 5 kali per jam |
 
 Penghuni membaca paket dan log akses langsung dari Firestore (lihat `firestore-schema.md`); notifikasi lewat FCM.

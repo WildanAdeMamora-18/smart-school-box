@@ -1,21 +1,19 @@
-// Penyimpanan produksi: Firestore + Cloud Storage + FCM lewat Firebase Admin SDK.
+// Penyimpanan produksi: Firestore + FCM lewat Firebase Admin SDK. Foto disimpan di Cloudinary.
 import admin from 'firebase-admin';
 import { config } from '../config.js';
 import { HttpError } from '../errors.js';
+import { uploadPhoto } from '../photos/cloudinary.js';
 
 const WAITING_WINDOW_MS = 2 * 60 * 60 * 1000;
 let db;
-let bucket;
 let messaging;
 
 function init() {
   if (db) return;
   admin.initializeApp({
     credential: admin.credential.applicationDefault(), // membaca GOOGLE_APPLICATION_CREDENTIALS
-    storageBucket: config.storageBucket,
   });
   db = admin.firestore();
-  bucket = admin.storage().bucket();
   messaging = admin.messaging();
 }
 
@@ -128,8 +126,7 @@ export const firebaseStore = {
     const ref = db.collection('packages').doc();
     let photoPath = null;
     if (photo) {
-      photoPath = `packages/${ref.id}/photo.${photo.ext}`;
-      await bucket.file(photoPath).save(photo.buffer, { contentType: photo.mime, resumable: false });
+      photoPath = await uploadPhoto(photo.buffer, ref.id); // public_id Cloudinary
     }
 
     const data = {
@@ -146,17 +143,12 @@ export const firebaseStore = {
     return { id: ref.id, ...data, createdAt: new Date().toISOString() };
   },
 
-  // URL foto bertanda tangan, berlaku 15 menit. Pemeriksaan pemilik dilakukan oleh route.
+  // Penanda foto (public_id Cloudinary). URL sementara dibuat oleh route; pemeriksaan pemilik juga di sana.
   async getPackagePhoto(id) {
     init();
     const doc = await db.collection('packages').doc(id).get();
     if (!doc.exists) return null;
-    const path = doc.get('photoPath');
-    let url = null;
-    if (path) {
-      [url] = await bucket.file(path).getSignedUrl({ action: 'read', expires: Date.now() + 15 * 60 * 1000 });
-    }
-    return { residentId: doc.get('residentId'), url };
+    return { residentId: doc.get('residentId'), photoPath: doc.get('photoPath') ?? null };
   },
 
   // Paket "waiting" tertua (maks. 2 jam) dianggap sudah masuk; kalau tidak ada, dibuat catatan dari sensor.
@@ -196,12 +188,10 @@ export const firebaseStore = {
     return snap.size;
   },
 
-  async pendingOwners(boxId, excludeId) {
+  async listActiveResidents() {
     init();
-    const snap = await db.collection('packages').where('boxId', '==', boxId).where('status', '==', 'stored').get();
-    const ids = [...new Set(snap.docs.map((d) => d.get('residentId')).filter((id) => id && id !== excludeId))];
-    const docs = await Promise.all(ids.map((id) => db.collection('users').doc(id).get()));
-    return docs.filter((d) => d.exists).map(asUser);
+    const snap = await db.collection('users').where('role', '==', 'resident').where('status', '==', 'active').get();
+    return snap.docs.map(asUser);
   },
 
   async listActivePins(boxId) {
@@ -266,6 +256,22 @@ export const firebaseStore = {
   },
 
   // Aktivitas pembukaan kotak yang boleh dibaca semua penghuni aktif: hanya label pembuka dan waktu.
+  // Dokumen settings/pin (hanya server yang menulis). Jejak audit ringan: siapa, kapan, nilai sebelumnya.
+  async getPinSettings() {
+    init();
+    const doc = await db.collection('settings').doc('pin').get();
+    return { ttlMinutes: doc.exists ? doc.get('ttlMinutes') : config.pinTtl.defaultMinutes };
+  },
+
+  async setPinSettings({ ttlMinutes, updatedBy }) {
+    init();
+    const ref = db.collection('settings').doc('pin');
+    const before = await ref.get();
+    const previousTtlMinutes = before.exists ? before.get('ttlMinutes') : config.pinTtl.defaultMinutes;
+    await ref.set({ ttlMinutes, previousTtlMinutes, updatedBy, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    return { ttlMinutes, previousTtlMinutes };
+  },
+
   async addBoxActivity({ boxId, type, actorLabel, at }) {
     init();
     await db.collection('boxActivity').add({ boxId, type, actorLabel, at: Timestamp().fromMillis(at) });

@@ -31,4 +31,4 @@ Rahasia `PIN_HMAC_SECRET` diberikan terpisah, jangan ditempel ke chat atau di-co
 Server demo (`cd server`, `npm run dev`) + broker lokal (`npm run dev:broker`) + simulator (`npm run dev:box`). Token demo: `demo:demo-001` (penghuni) dan `demo:demo-admin` (admin). Isi `MQTT_URL=mqtt://localhost:1883` di `server/.env` untuk mengaktifkan MQTT lokal.
 
 ## Yang masih menunggu
-Langkah Firebase yang butuh Owner proyek (Blaze + budget alert, Firestore Jakarta, Storage, Auth Email/Password, service account, deploy rules) dan pembuatan admin pertama secara manual di konsol.
+Langkah Firebase yang butuh Owner proyek (Firestore Jakarta, Auth Email/Password, service account, deploy rules; foto lewat Cloudinary (akun gratis, `CLOUDINARY_URL` di `server/.env`). Firebase Storage dan paket Blaze tidak dipakai) dan pembuatan admin pertama secara manual di konsol.

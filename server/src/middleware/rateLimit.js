@@ -64,3 +64,20 @@ export const adminUserLimiter = rateLimit({
   keyGenerator: (req) => `adminuser:${req.user.uid}`,
   message: tooMany('Terlalu banyak perubahan. Coba lagi nanti.'),
 });
+
+// Perubahan durasi PIN oleh admin.
+export const pinSettingsLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  keyGenerator: (req) => `pinsettings:${req.user.uid}`,
+  message: tooMany('Terlalu banyak perubahan pengaturan. Coba lagi nanti.'),
+});
+
+// Pengambilan gambar (satu layar riwayat bisa memuat banyak foto sekaligus).
+export const photoLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: 300,
+  message: tooMany('Terlalu banyak permintaan foto. Coba lagi sebentar.'),
+});

@@ -46,7 +46,7 @@ FirebaseFirestore.instance
   .orderBy('createdAt', descending: true)
   .snapshots();
 ```
-`status`: `waiting` (kurir sudah input, belum masuk kotak), `stored` (di dalam kotak), `picked` (sudah diambil). Query ini memakai indeks di `firestore.indexes.json` (harus sudah di-deploy).
+`status`: `waiting` (kurir sudah input, belum masuk kotak), `stored` (di dalam kotak), `picked` (sudah diambil). Query ini memakai indeks di `firestore.indexes.json` (harus sudah di-deploy). Lihat bagian "Foto paket" di akhir dokumen untuk perubahan penyimpanan foto.
 
 Foto: panggil `GET /api/packages/{id}/photo` dengan token yang sama → `{url, expiresInSec: 900}`. URL berlaku 15 menit, jangan di-cache lebih lama.
 
@@ -73,7 +73,7 @@ Hapus token saat logout (`arrayRemove`). Pesan yang dikirim server:
 |---|---|---|
 | Paket baru masuk | kurir menginput paket untuk Anda | `packageId` |
 | Paket sudah di kotak | sensor mendeteksi paketnya masuk | `packageId` |
-| Kotak paket dibuka | orang lain membuka kotak saat paket Anda masih di dalam; isi menyebut siapa | `boxId` |
+| Kotak paket dibuka | siapa pun membuka kotak (dikirim ke semua penghuni aktif dan admin, kecuali pembukanya); isi menyebut nama pembuka | `boxId` |
 
 Admin juga menerima "PIN master digunakan" dan "Paket masuk tanpa data".
 
@@ -107,6 +107,18 @@ Mengelola penghuni (admin): query `users` dengan `where('role', isEqualTo: 'resi
 
 ## Transparansi: siapa membuka kotak
 Keputusan: nama pembuka kotak terlihat oleh semua penghuni, tanpa data lain (PIN, ID, sensor).
-- **Notifikasi:** judul "Kotak paket dibuka", isi `"<label> telah membuka kotak paket."` (mis. "Yoga A. · Kamar 01 telah membuka kotak paket."), `data: {boxId}`.
+- **Notifikasi:** dikirim ke semua penghuni aktif dan admin, kecuali pembuka kotak. Judul "Kotak paket dibuka", isi `"<label> telah membuka kotak paket."` (mis. "Yoga A. · Kamar 01 telah membuka kotak paket."), `data: {boxId}`.
 - **Riwayat (layar "Aktivitas kotak")** untuk penghuni aktif dan admin: `FirebaseFirestore.instance.collection('boxActivity').orderBy('at', descending: true).limit(50).snapshots()`. Field: `actorLabel`, `type` (`opened` / `opened_admin`), `at` (Timestamp). Tampilkan "<actorLabel> membuka kotak" + waktu.
 - Riwayat pribadi tetap dari `accessLogs` (hanya milik sendiri; admin melihat semua).
+
+## Durasi PIN (diatur admin)
+- Baca: `GET /api/pin-settings` (token login; penghuni aktif atau admin) → `{ttlMinutes, minMinutes, maxMinutes}` (kini 5 dan 1440). Ikuti batas dari server untuk slider; jangan menulis angka tetap di aplikasi. Tidak ada pembaruan real-time: baca saat layar dibuka dan setelah menyimpan.
+- Ubah (admin): `PATCH /api/admin/pin-settings` dengan `{"ttlMinutes": 120}` (bilangan bulat). Galat 400/403/429 berisi pesan berbahasa Indonesia di `{error}`.
+- Berlaku untuk PIN yang dibuat sesudahnya. Layar PIN tetap menghitung mundur dari `expiresAt`/`expiresInSec` pada respons `POST /pins/redeem`.
+- Koleksi `settings` tidak dibaca klien (aturan Firestore menolaknya); jangan memakai `snapshots()` untuk pengaturan ini.
+
+## Foto paket (disimpan di Cloudinary, bukan Firebase Storage)
+- Aplikasi **tidak pernah** mengakses Cloudinary dan tidak memegang kunci apa pun. Dokumen paket hanya menyimpan `photoPath` (ID aset); `hasPhoto = photoPath != null`.
+- Ambil foto: `GET /api/packages/{id}/photo` (token login) → `{url, expiresInSec: 900}`. **`url` bisa relatif** (mis. `/api/photos/<id>?exp=...&sig=...`): jika diawali `/`, gabungkan dengan base URL API, lalu tampilkan dengan `Image.network` tanpa header tambahan.
+- Tautan berlaku 15 menit; jangan di-cache lebih lama. Setelah kedaluwarsa, panggil ulang endpoint di atas (403 `Tautan foto tidak valid atau sudah kedaluwarsa.`).
+- Mode demo: `url` berupa jalur `/uploads/...` dari server demo; perlakuannya sama.

@@ -5,6 +5,7 @@ import { HttpError } from '../errors.js';
 import { parsePackageInput } from '../validate.js';
 import { packageIpLimiter, perResidentLimiter, readLimiter } from '../middleware/rateLimit.js';
 import { requireUser } from '../middleware/auth.js';
+import { PHOTO_URL_TTL_SEC, signedPhotoPath } from '../photos/signedUrl.js';
 import { store } from '../store/index.js';
 
 export const packagesRouter = Router();
@@ -46,8 +47,10 @@ packagesRouter.get('/:id/photo', requireUser, readLimiter, async (req, res, next
   try {
     const photo = await store.getPackagePhoto(req.params.id);
     const allowed = photo && (req.user.role === 'admin' || photo.residentId === req.user.uid);
-    if (!allowed || !photo.url) throw new HttpError(404, 'Foto tidak ditemukan.');
-    res.json({ url: photo.url, expiresInSec: 900 });
+    // Mode demo menyimpan URL langsung; mode Firebase memakai tautan sementara yang ditandatangani server.
+    const url = photo?.url ?? (photo?.photoPath ? signedPhotoPath(req.params.id) : null);
+    if (!allowed || !url) throw new HttpError(404, 'Foto tidak ditemukan.');
+    res.json({ url, expiresInSec: PHOTO_URL_TTL_SEC });
   } catch (err) {
     next(err);
   }

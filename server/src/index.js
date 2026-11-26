@@ -7,6 +7,7 @@ import { metaRouter } from './routes/meta.js';
 import { packagesRouter } from './routes/packages.js';
 import { pinsRouter } from './routes/pins.js';
 import { usersRouter } from './routes/users.js';
+import { photosRouter } from './routes/photos.js';
 import { mqtt } from './mqtt/client.js';
 import { handleBoxMessage } from './mqtt/handlers.js';
 
@@ -31,6 +32,7 @@ app.use('/api', metaRouter);
 app.use('/api/packages', packagesRouter);
 app.use('/api', pinsRouter);
 app.use('/api', usersRouter);
+app.use('/api', photosRouter);
 
 // Foto demo disajikan dari disk hanya di mode demo.
 if (!config.useFirebase) app.use('/uploads', express.static(uploadsDir));

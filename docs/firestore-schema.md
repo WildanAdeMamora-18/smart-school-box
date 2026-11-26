@@ -21,7 +21,7 @@ klien Flutter hanya membaca sesuai `firestore.rules`.
 | `residentId` | string | uid penerima |
 | `courier` | string | ekspedisi (wajib) |
 | `trackingNumber` | string? | resi (opsional) |
-| `photoPath` | string? | path di Storage; URL diberikan server |
+| `photoPath` | string? | ID aset di Cloudinary (bukan URL); URL sementara diberikan server lewat `GET /api/packages/{id}/photo` |
 | `status` | string | `waiting` (input kurir, belum terdeteksi sensor) \| `stored` (di dalam kotak) \| `picked` |
 | `source` | string | `courier` \| `sensor` (tanpa data kurir) |
 | `boxId` | string | |
@@ -55,3 +55,7 @@ PIN asli tidak pernah disimpan.
 
 ## `boxActivity/{id}` (riwayat pembukaan kotak, terbuka untuk penghuni aktif)
 `boxId`, `type` (`opened` = dibuka penghuni, `opened_admin` = dibuka admin dengan PIN master), `actorLabel` (mis. "Yoga A. · Kamar 01"; "Admin" untuk PIN master), `at` (timestamp). Sengaja tanpa `userId`, PIN, hash, atau data sensor. Percobaan PIN gagal tidak dicatat di sini.
+
+## `settings/pin` (hanya server yang menulis; klien tidak membaca langsung)
+`ttlMinutes` (durasi PIN penghuni, 5–1440; bawaan 30 bila dokumen belum ada), `previousTtlMinutes`, `updatedBy` (uid admin), `updatedAt`. Klien membaca nilainya lewat `GET /api/pin-settings`, bukan Firestore.
+Dokumen `pins` kini juga menyimpan `ttlMinutes` yang berlaku saat PIN dibuat (untuk audit).

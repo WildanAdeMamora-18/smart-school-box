@@ -25,11 +25,11 @@ export const config = {
   webOrigin: process.env.WEB_ORIGIN || 'http://localhost:5173',
   // Isi sesuai jumlah proxy di depan server (mis. 1 di Render/Railway)
   trustProxy: process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) : false,
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || 'smart-parcel-box-c8ef0.firebasestorage.app',
   // Mode Firebase aktif otomatis kalau service account tersedia; selain itu mode demo (memori).
   useFirebase,
   pinSecret,
-  pinTtlMs: 30 * 60 * 1000,
+  // Durasi PIN penghuni dapat diatur admin (menit). Nilai bawaan dipakai bila belum pernah diatur.
+  pinTtl: { defaultMinutes: 30, minMinutes: 5, maxMinutes: 1440 },
   masterPinLength: 8,
   mqtt: {
     url: mqttConfigured ? mqttUrl : null,
@@ -44,3 +44,6 @@ export const COURIERS = [
   'JNE', 'J&T', 'SiCepat', 'AnterAja', 'Shopee Express', 'Ninja Xpress',
   'Pos Indonesia', 'Lion Parcel', 'Gojek/Grab', 'Lainnya',
 ];
+
+export const isValidTtl = (value) =>
+  Number.isInteger(value) && value >= config.pinTtl.minMinutes && value <= config.pinTtl.maxMinutes;

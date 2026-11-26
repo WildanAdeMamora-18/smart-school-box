@@ -25,6 +25,7 @@ const users = [
 ];
 const WAITING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
+let pinSettings = { ttlMinutes: 30, previousTtlMinutes: null, updatedBy: null, updatedAt: null };
 const packages = [];
 const pins = [];
 const logs = new Map();
@@ -153,12 +154,8 @@ export const memoryStore = {
     return count;
   },
 
-  async pendingOwners(boxId, excludeId) {
-    const ids = new Set(
-      packages.filter((p) => p.boxId === boxId && p.status === 'stored' && p.residentId && p.residentId !== excludeId)
-        .map((p) => p.residentId),
-    );
-    return users.filter((u) => ids.has(u.id));
+  async listActiveResidents() {
+    return users.filter((u) => u.role === 'resident' && u.status === 'active');
   },
 
   async listActivePins(boxId) {
@@ -197,6 +194,15 @@ export const memoryStore = {
     logs.set(log.id, log);
     console.log(`[log] ${log.type}${log.userId ? ` oleh ${log.userId}` : ''}`);
     return true;
+  },
+
+  async getPinSettings() {
+    return { ...pinSettings };
+  },
+
+  async setPinSettings({ ttlMinutes, updatedBy }) {
+    pinSettings = { ttlMinutes, previousTtlMinutes: pinSettings.ttlMinutes, updatedBy, updatedAt: Date.now() };
+    return { ...pinSettings };
   },
 
   async addBoxActivity({ boxId, type, actorLabel, at }) {
