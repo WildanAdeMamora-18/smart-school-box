@@ -119,6 +119,6 @@ Keputusan: nama pembuka kotak terlihat oleh semua penghuni, tanpa data lain (PIN
 
 ## Foto paket (disimpan di Cloudinary, bukan Firebase Storage)
 - Aplikasi **tidak pernah** mengakses Cloudinary dan tidak memegang kunci apa pun. Dokumen paket hanya menyimpan `photoPath` (ID aset); `hasPhoto = photoPath != null`.
-- Ambil foto: `GET /api/packages/{id}/photo` (token login) → `{url, expiresInSec: 900}`. **`url` bisa relatif** (mis. `/api/photos/<id>?exp=...&sig=...`): jika diawali `/`, gabungkan dengan base URL API, lalu tampilkan dengan `Image.network` tanpa header tambahan.
+- Ambil foto: `GET /api/packages/{id}/photo` (token login) → `{url, expiresInSec: 900}`. **`url` bisa relatif** (mis. `/api/photos/<id>?exp=...&sig=...`): jika diawali `/`, gabungkan dengan **origin server** (mis. `http://host:3000`, jangan tambah `/api` lagi karena sudah ada di `url`), lalu tampilkan dengan `Image.network` tanpa header tambahan.
 - Tautan berlaku 15 menit; jangan di-cache lebih lama. Setelah kedaluwarsa, panggil ulang endpoint di atas (403 `Tautan foto tidak valid atau sudah kedaluwarsa.`).
 - Mode demo: `url` berupa jalur `/uploads/...` dari server demo; perlakuannya sama.

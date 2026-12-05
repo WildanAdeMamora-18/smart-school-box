@@ -18,7 +18,7 @@ Header: `Authorization: Bearer <Firebase ID token>` (mode demo: `demo:<id penghu
 | `POST /pins/redeem` | buat PIN 6 digit, durasi sesuai pengaturan admin (bawaan 30 menit, 5–1440 menit), sekali pakai → `{pin, expiresAt, expiresInSec}`. Maks 6 kali per jam. PIN lama penghuni otomatis dicabut |
 | `GET /pin-settings` | durasi PIN yang berlaku saat ini dan batasnya → `{ttlMinutes, minMinutes: 5, maxMinutes: 1440}`. Penghuni aktif atau admin. Slider di aplikasi sebaiknya mengikuti `minMinutes`/`maxMinutes` dari sini |
 
-| `GET /packages/{id}/photo` | URL foto sementara (15 menit) → `{url, expiresInSec}`; `url` bisa **relatif terhadap base URL API** (diawali `/`), gabungkan dengan base URL bila perlu. Hanya penerima paket atau admin; selain itu 404 |
+| `GET /packages/{id}/photo` | URL foto sementara (15 menit) → `{url, expiresInSec}`; `url` bisa **relatif terhadap origin server** (skema + host + port, TANPA `/api`; contoh `/api/photos/<id>?exp=..&sig=..`), jadi gabungkan `http://host:3000` + `url`. Tautan sudah memuat tanda tangan di query, tidak perlu header Authorization. Hanya penerima paket atau admin; selain itu 404 |
 
 ## Pendaftaran penghuni (aplikasi Flutter)
 Header: `Authorization: Bearer <Firebase ID token>`. Akun harus sudah login dan **email terverifikasi**; profil belum perlu ada.
