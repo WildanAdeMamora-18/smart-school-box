@@ -28,7 +28,7 @@ Prompt: `firmware-session-prompt.md`. Lampirkan:
 Rahasia `PIN_HMAC_SECRET` diberikan terpisah, jangan ditempel ke chat atau di-commit.
 
 ## Pengujian tanpa hardware dan tanpa Firebase
-Server demo (`cd server`, `npm run dev`) + broker lokal (`npm run dev:broker`) + simulator (`npm run dev:box`). Token demo: `demo:demo-001` (penghuni) dan `demo:demo-admin` (admin). Isi `MQTT_URL=mqtt://localhost:1883` di `server/.env` untuk mengaktifkan MQTT lokal.
+Server demo (`cd server`, `npm run dev`) + broker lokal (`npm run dev:broker`, atau Docker: `npm run broker:up` / `broker:down`, kontainer `parcelbox-broker`, tidak aktif otomatis) + simulator (`npm run dev:box`). Token demo: `demo:demo-001` (penghuni) dan `demo:demo-admin` (admin). Isi `MQTT_URL=mqtt://localhost:1883` di `server/.env` untuk mengaktifkan MQTT lokal.
 
 ## Yang masih menunggu
 Langkah Firebase yang butuh Owner proyek (Firestore Jakarta, Auth Email/Password, service account, deploy rules; foto lewat Cloudinary (akun gratis, `CLOUDINARY_URL` di `server/.env`). Firebase Storage dan paket Blaze tidak dipakai) dan pembuatan admin pertama secara manual di konsol.
