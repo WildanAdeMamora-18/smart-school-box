@@ -15,7 +15,7 @@ if (!pinSecret) {
   console.warn('[config] PIN_HMAC_SECRET kosong — memakai rahasia demo (tidak aman).');
 }
 
-// URL placeholder (mis. "xxxx.s1.eu.hivemq.cloud") dianggap belum dikonfigurasi.
+// URL placeholder (mis. "mqtts://xxxx.example.com") dianggap belum dikonfigurasi.
 const mqttUrl = process.env.MQTT_URL;
 const mqttConfigured = Boolean(mqttUrl) && !/xxxx/i.test(mqttUrl);
 
