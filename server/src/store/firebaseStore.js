@@ -1,5 +1,8 @@
 // Penyimpanan produksi: Firestore + FCM lewat Firebase Admin SDK. Foto disimpan di Cloudinary.
-import admin from 'firebase-admin';
+import { initializeApp, applicationDefault } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { getMessaging } from 'firebase-admin/messaging';
 import { config } from '../config.js';
 import { HttpError } from '../errors.js';
 import { uploadPhoto } from '../photos/cloudinary.js';
@@ -10,14 +13,13 @@ let messaging;
 
 function init() {
   if (db) return;
-  admin.initializeApp({
-    credential: admin.credential.applicationDefault(), // membaca GOOGLE_APPLICATION_CREDENTIALS
+  initializeApp({
+    credential: applicationDefault(), // membaca GOOGLE_APPLICATION_CREDENTIALS
   });
-  db = admin.firestore();
-  messaging = admin.messaging();
+  db = getFirestore();
+  messaging = getMessaging();
 }
 
-const Timestamp = () => admin.firestore.Timestamp;
 const label = (doc) => doc.get('label') || doc.get('name') || doc.id;
 const asUser = (doc) => ({ id: doc.id, label: label(doc), fcmTokens: doc.get('fcmTokens') || [] });
 
@@ -28,7 +30,7 @@ export const firebaseStore = {
     init();
     let decoded;
     try {
-      decoded = await admin.auth().verifyIdToken(token);
+      decoded = await getAuth().verifyIdToken(token);
     } catch {
       throw new HttpError(401, 'Token tidak valid atau kedaluwarsa.');
     }
@@ -68,7 +70,7 @@ export const firebaseStore = {
   async verifyIdentity(token) {
     init();
     try {
-      const decoded = await admin.auth().verifyIdToken(token);
+      const decoded = await getAuth().verifyIdToken(token);
       return { uid: decoded.uid, email: decoded.email ?? null, emailVerified: decoded.email_verified === true };
     } catch {
       throw new HttpError(401, 'Token tidak valid atau kedaluwarsa.');
@@ -90,7 +92,7 @@ export const firebaseStore = {
     try {
       await db.collection('users').doc(uid).create({
         name, room, label: displayLabel, email, role: 'resident', status: 'pending', fcmTokens: [],
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
       });
     } catch (err) {
       if (err.code === 6) return { created: false, profile: await this.getUser(uid) }; // sudah ada
@@ -104,7 +106,7 @@ export const firebaseStore = {
     const ref = db.collection('users').doc(uid);
     const before = await ref.get();
     if (!before.exists || before.get('role') !== 'resident') return null;
-    await ref.update({ ...patch, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    await ref.update({ ...patch, updatedAt: FieldValue.serverTimestamp() });
     const after = await ref.get();
     return {
       profile: {
@@ -137,7 +139,7 @@ export const firebaseStore = {
       boxId,
       status: 'waiting',
       source: 'courier',
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
     };
     await ref.set(data);
     return { id: ref.id, ...data, createdAt: new Date().toISOString() };
@@ -154,7 +156,7 @@ export const firebaseStore = {
   // Paket "waiting" tertua (maks. 2 jam) dianggap sudah masuk; kalau tidak ada, dibuat catatan dari sensor.
   async markNextWaitingStored(boxId) {
     init();
-    const cutoff = Timestamp().fromMillis(Date.now() - WAITING_WINDOW_MS);
+    const cutoff = Timestamp.fromMillis(Date.now() - WAITING_WINDOW_MS);
     const snap = await db.collection('packages')
       .where('boxId', '==', boxId)
       .where('status', '==', 'waiting')
@@ -165,15 +167,15 @@ export const firebaseStore = {
 
     if (!snap.empty) {
       const doc = snap.docs[0];
-      await doc.ref.update({ status: 'stored', storedAt: admin.firestore.FieldValue.serverTimestamp() });
+      await doc.ref.update({ status: 'stored', storedAt: FieldValue.serverTimestamp() });
       return { pkg: { id: doc.id, residentId: doc.get('residentId') }, matched: true };
     }
     const ref = db.collection('packages').doc();
     await ref.set({
       residentId: null, courier: null, trackingNumber: null, photoPath: null, boxId,
       status: 'stored', source: 'sensor',
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      storedAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
+      storedAt: FieldValue.serverTimestamp(),
     });
     return { pkg: { id: ref.id, residentId: null }, matched: false };
   },
@@ -183,7 +185,7 @@ export const firebaseStore = {
     const snap = await db.collection('packages').where('residentId', '==', userId).where('status', '==', 'stored').get();
     if (snap.empty) return 0;
     const batch = db.batch();
-    snap.docs.forEach((d) => batch.update(d.ref, { status: 'picked', pickedAt: Timestamp().fromMillis(at), pickedBy: userId }));
+    snap.docs.forEach((d) => batch.update(d.ref, { status: 'picked', pickedAt: Timestamp.fromMillis(at), pickedBy: userId }));
     await batch.commit();
     return snap.size;
   },
@@ -205,7 +207,7 @@ export const firebaseStore = {
 
   async savePin(pin) {
     init();
-    await db.collection('pins').add({ ...pin, active: true, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+    await db.collection('pins').add({ ...pin, active: true, createdAt: FieldValue.serverTimestamp() });
   },
 
   async _revoke(field, value, type, boxId) {
@@ -213,7 +215,7 @@ export const firebaseStore = {
     const snap = await db.collection('pins')
       .where(field, '==', value).where('type', '==', type).where('boxId', '==', boxId).where('active', '==', true).get();
     const batch = db.batch();
-    snap.docs.forEach((d) => batch.update(d.ref, { active: false, revokedAt: admin.firestore.FieldValue.serverTimestamp() }));
+    snap.docs.forEach((d) => batch.update(d.ref, { active: false, revokedAt: FieldValue.serverTimestamp() }));
     await batch.commit();
     return snap.docs.map((d) => d.get('hash'));
   },
@@ -235,7 +237,7 @@ export const firebaseStore = {
     const doc = snap.docs[0];
     const pin = doc.data();
     if (pin.expiresAt !== null && pin.expiresAt <= Date.now()) return null;
-    if (pin.type === 'user') await doc.ref.update({ active: false, usedAt: admin.firestore.FieldValue.serverTimestamp() });
+    if (pin.type === 'user') await doc.ref.update({ active: false, usedAt: FieldValue.serverTimestamp() });
     return pin;
   },
 
@@ -245,8 +247,8 @@ export const firebaseStore = {
     try {
       await db.collection('accessLogs').doc(id).create({
         ...rest,
-        at: Timestamp().fromMillis(at),
-        syncedAt: Timestamp().fromMillis(syncedAt),
+        at: Timestamp.fromMillis(at),
+        syncedAt: Timestamp.fromMillis(syncedAt),
       });
       return true;
     } catch (err) {
@@ -268,19 +270,19 @@ export const firebaseStore = {
     const ref = db.collection('settings').doc('pin');
     const before = await ref.get();
     const previousTtlMinutes = before.exists ? before.get('ttlMinutes') : config.pinTtl.defaultMinutes;
-    await ref.set({ ttlMinutes, previousTtlMinutes, updatedBy, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    await ref.set({ ttlMinutes, previousTtlMinutes, updatedBy, updatedAt: FieldValue.serverTimestamp() });
     return { ttlMinutes, previousTtlMinutes };
   },
 
   async addBoxActivity({ boxId, type, actorLabel, at }) {
     init();
-    await db.collection('boxActivity').add({ boxId, type, actorLabel, at: Timestamp().fromMillis(at) });
+    await db.collection('boxActivity').add({ boxId, type, actorLabel, at: Timestamp.fromMillis(at) });
   },
 
   async setBoxStatus(boxId, online) {
     init();
     await db.collection('boxes').doc(boxId).set(
-      { online, lastSeen: admin.firestore.FieldValue.serverTimestamp() },
+      { online, lastSeen: FieldValue.serverTimestamp() },
       { merge: true },
     );
   },
