@@ -1,6 +1,6 @@
 # Protokol MQTT kotak ↔ server
 
-Semua pesan JSON, QoS 1. Topik: `<MQTT_PREFIX>/<boxId>/<suffix>` (contoh: `kelompok7/parcelbox/box1/pin/add`).
+Semua pesan JSON, QoS 1. Topik: `<MQTT_PREFIX>/<boxId>/<suffix>` (contoh: `parcelbox/box1/pin/add`).
 Hash PIN: `HMAC-SHA256(PIN_HMAC_SECRET, pin)` dalam hex huruf kecil (64 karakter). Rahasia yang sama dipasang di firmware.
 
 Kotak sebaiknya memakai `clean session = false` dengan clientId tetap agar pesan QoS 1 yang terlewat saat offline tetap diterima.
