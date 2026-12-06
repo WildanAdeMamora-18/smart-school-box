@@ -80,7 +80,7 @@ function clearAll() {
             <div class="min-w-0 flex-1">
               <p class="truncate text-[15px] font-medium">{{ item.resident }}</p>
               <p class="mt-0.5 truncate text-sm text-muted">
-                {{ item.courier }}<template v-if="item.trackingNumber"> · {{ item.trackingNumber }}</template>
+                {{ item.courier }}
               </p>
             </div>
             <Camera v-if="item.hasPhoto" class="mt-1 size-4 shrink-0 text-muted" />

@@ -2,7 +2,6 @@ import { COURIERS } from './config.js';
 import { HttpError } from './errors.js';
 
 const BOX_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
-const TRACKING_RE = /^[A-Za-z0-9\-_.]{4,40}$/;
 
 // Mengenali tipe gambar dari isi file, bukan dari header yang dikirim klien.
 function sniffImage(buf) {
@@ -22,24 +21,20 @@ function sniffImage(buf) {
 export function parsePackageInput(body, file, defaultBoxId) {
   const residentId = String(body.residentId ?? '').trim();
   const courier = String(body.courier ?? '').trim();
-  const trackingNumber = String(body.trackingNumber ?? '').trim();
   const boxId = String(body.boxId ?? '').trim() || defaultBoxId;
 
   if (!residentId || residentId.length > 128) throw new HttpError(400, 'Pilih nama penerima.');
   if (!COURIERS.includes(courier)) throw new HttpError(400, 'Pilih ekspedisi yang tersedia.');
-  if (trackingNumber && !TRACKING_RE.test(trackingNumber)) {
-    throw new HttpError(400, 'Format nomor resi tidak valid.');
-  }
   if (!BOX_ID_RE.test(boxId)) throw new HttpError(400, 'ID kotak tidak valid.');
 
-  let photo = null;
-  if (file) {
-    const kind = sniffImage(file.buffer);
-    if (!kind) throw new HttpError(400, 'Foto harus berformat JPG, PNG, atau WebP.');
-    photo = { buffer: file.buffer, ...kind };
-  }
+  // Foto wajib sebagai bukti paket yang dimasukkan kurir.
+  if (!file) throw new HttpError(400, 'Foto paket wajib diisi.');
+  const kind = sniffImage(file.buffer);
+  if (!kind) throw new HttpError(400, 'Foto harus berformat JPG, PNG, atau WebP.');
+  const photo = { buffer: file.buffer, ...kind };
 
-  return { residentId, courier, trackingNumber: trackingNumber || null, boxId, photo };
+  // Nomor resi tidak lagi diminta (tetap disimpan null agar skema lama kompatibel).
+  return { residentId, courier, trackingNumber: null, boxId, photo };
 }
 
 const NAME_RE = /^[\p{L}][\p{L} .'-]{1,59}$/u;

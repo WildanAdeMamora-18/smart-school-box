@@ -102,7 +102,7 @@ Mengelola penghuni (admin): query `users` dengan `where('role', isEqualTo: 'resi
 ## Tipe data di Dart
 - Field waktu di Firestore (`createdAt`, `storedAt`, `pickedAt`, `at`, `syncedAt`, `lastSeen`) bertipe `Timestamp` → pakai `.toDate()`.
 - Respons `POST /pins/redeem`: `expiresAt` adalah **epoch milidetik (int)** dalam JSON, bukan Timestamp.
-- Paket menyimpan `photoPath` (bukan URL). `hasPhoto = photoPath != null`; URL diambil lewat `GET /packages/{id}/photo` (404 jika tidak ada foto).
+- Paket menyimpan `photoPath` (bukan URL). `hasPhoto = photoPath != null`; URL diambil lewat `GET /packages/{id}/photo`. Paket input kurir SELALU berfoto (wajib); `photoPath` bisa null hanya untuk paket yang tercatat sensor tanpa input kurir. `trackingNumber` tidak lagi diisi (null), jangan ditampilkan.
 - Nama field ekspedisi di dokumen paket adalah `courier`.
 
 ## Transparansi: siapa membuka kotak

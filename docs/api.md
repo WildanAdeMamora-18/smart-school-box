@@ -8,7 +8,7 @@ Base URL: `http://localhost:3000/api` (dev). Semua respons JSON; galat berbentuk
 | `GET /health` | status server dan mode (`demo` / `firebase`) |
 | `GET /meta` | `{boxId, couriers[]}` |
 | `GET /residents` | `[{id, label}]` untuk dropdown |
-| `POST /packages` | multipart: `residentId`, `courier` (wajib), `trackingNumber`, `boxId`, `photo` (jpg/png/webp ≤ 3 MB). 201 → ringkasan paket |
+| `POST /packages` | multipart: `residentId`, `courier` (wajib), `boxId`, `photo` (**wajib**, jpg/png/webp ≤ 3 MB; tanpa foto → 400). Nomor resi tidak lagi diminta. 201 → ringkasan paket |
 
 ## Penghuni (aplikasi Flutter)
 Header: `Authorization: Bearer <Firebase ID token>` (mode demo: `demo:<id penghuni>`).

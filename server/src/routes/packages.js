@@ -33,8 +33,7 @@ packagesRouter.post('/', packageIpLimiter, upload.single('photo'), perResidentLi
       id: pkg.id,
       resident: resident.label,
       courier: pkg.courier,
-      trackingNumber: pkg.trackingNumber,
-      hasPhoto: Boolean(input.photo),
+      hasPhoto: true,
       createdAt: pkg.createdAt,
     });
   } catch (err) {

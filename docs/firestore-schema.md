@@ -20,7 +20,7 @@ klien Flutter hanya membaca sesuai `firestore.rules`.
 |---|---|---|
 | `residentId` | string | uid penerima |
 | `courier` | string | ekspedisi (wajib) |
-| `trackingNumber` | string? | resi (opsional) |
+| `trackingNumber` | string? | tidak lagi diisi (selalu null); dipertahankan agar skema lama kompatibel |
 | `photoPath` | string? | ID aset di Cloudinary (bukan URL); URL sementara diberikan server lewat `GET /api/packages/{id}/photo` |
 | `status` | string | `waiting` (input kurir, belum terdeteksi sensor) \| `stored` (di dalam kotak) \| `picked` |
 | `source` | string | `courier` \| `sensor` (tanpa data kurir) |
