@@ -8,7 +8,7 @@ klien Flutter hanya membaca sesuai `firestore.rules`.
 |---|---|---|
 | `name` | string | nama lengkap |
 | `label` | string | label tampil di dropdown kurir (mis. "Kamar 12" / inisial) |
-| `room` | string | nomor kamar |
+| `room` | string | nomor kamar ternormalisasi (`07`, `12`, `12A`); lihat `rooms` |
 | `role` | string | `resident` \| `admin` |
 | `status` | string | `pending` (baru daftar) | `active` | `inactive` (ditolak/nonaktif). Akun tanpa status `active` ditolak |
 | `email` | string | dari akun Firebase Auth |
@@ -52,6 +52,18 @@ PIN asli tidak pernah disimpan.
 - `accessLogs/{eventId}`: id dokumen = `eventId` dari kotak (menjamin tidak ada log ganda); `at` dan `syncedAt` bertipe timestamp.
 - `packages`: `status` bergerak `waiting` → `stored` (sensor mendeteksi paket masuk) → `picked`. Paket yang masuk tanpa input kurir dibuat server dengan `source: "sensor"` dan `residentId: null`. Paket `waiting` hanya dicocokkan dengan sensor dalam 2 jam.
 - `users`: dibuat oleh server lewat `POST /api/users/register`. Admin pertama dibuat **manual** di konsol dengan `role: "admin"` dan `status: "active"`. Profil penghuni yang dibuat manual juga wajib berstatus `active`. Daftar `pending` untuk admin: query `status == "pending"` diurutkan `createdAt` (memakai indeks di `firestore.indexes.json`).
+
+## `rooms/{number}`  (id dokumen = nomor kamar ternormalisasi; hanya admin yang membaca, server yang menulis)
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `number` | string | `07`, `12`, `12A` (1–3 angka + satu huruf opsional) |
+| `capacity` | number | 1–3 orang |
+| `occupants` | number | jumlah penghuni `pending` + `active`; dijaga server dalam transaksi |
+| `active` | bool | `false` = tidak muncul di pilihan pendaftaran |
+| `autoCreated` | bool | `true` bila dibuat otomatis saat pendaftaran (mode longgar, kapasitas 2); kamar buatan admin `false` |
+| `createdAt`, `updatedAt` | timestamp | |
+
+Penghuni tidak membaca koleksi ini; mereka memakai `GET /api/rooms`.
 
 ## `boxActivity/{id}` (riwayat pembukaan kotak, terbuka untuk penghuni aktif)
 `boxId`, `type` (`opened` = dibuka penghuni, `opened_admin` = dibuka admin dengan PIN master), `actorLabel` (mis. "Yoga A. · Kamar 01"; "Admin" untuk PIN master), `at` (timestamp). Sengaja tanpa `userId`, PIN, hash, atau data sensor. Percobaan PIN gagal tidak dicatat di sini.
