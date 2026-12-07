@@ -31,6 +31,8 @@ export const config = {
   // Durasi PIN penghuni dapat diatur admin (menit). Nilai bawaan dipakai bila belum pernah diatur.
   pinTtl: { defaultMinutes: 30, minMinutes: 5, maxMinutes: 1440 },
   masterPinLength: 8,
+  // Kapasitas kamar (orang): maksimal 3. Kamar yang dibuat otomatis saat pendaftaran berkapasitas 2.
+  roomCapacity: { min: 1, max: 3, autoDefault: 2 },
   mqtt: {
     url: mqttConfigured ? mqttUrl : null,
     username: process.env.MQTT_USER || undefined,

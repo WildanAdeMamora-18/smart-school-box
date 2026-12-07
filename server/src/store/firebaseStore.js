@@ -6,6 +6,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { config } from '../config.js';
 import { HttpError } from '../errors.js';
 import { uploadPhoto } from '../photos/cloudinary.js';
+import { countsTowardRoom, planRoomChanges } from '../services/roomRules.js';
 
 const WAITING_WINDOW_MS = 2 * 60 * 60 * 1000;
 let db;
@@ -21,6 +22,29 @@ function init() {
 }
 
 const label = (doc) => doc.get('label') || doc.get('name') || doc.id;
+const roomRef = (number) => db.collection('rooms').doc(number);
+const byNumber = (a, b) => a.number.localeCompare(b.number, 'en', { numeric: true });
+
+// Menulis hasil planRoomChanges di dalam transaksi (semua pembacaan harus sudah selesai).
+function writeRoomOps(tx, ops) {
+  for (const { number, delta, create } of ops) {
+    if (create) {
+      tx.set(roomRef(number), {
+        number, capacity: create.capacity, occupants: delta, active: true, autoCreated: true,
+        createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      });
+    } else {
+      tx.update(roomRef(number), { occupants: FieldValue.increment(delta), updatedAt: FieldValue.serverTimestamp() });
+    }
+  }
+}
+
+// Mode longgar bila admin belum membuat satu pun kamar (lihat roomRules.isLenient).
+async function readLenient(tx) {
+  const adminMade = await tx.get(db.collection('rooms').where('autoCreated', '==', false).limit(1));
+  return adminMade.empty;
+}
+
 const asUser = (doc) => ({ id: doc.id, label: label(doc), fcmTokens: doc.get('fcmTokens') || [] });
 
 export const firebaseStore = {
@@ -87,35 +111,121 @@ export const firebaseStore = {
     };
   },
 
+  // Pendaftaran + klaim slot kamar dalam satu transaksi (dua orang tidak bisa merebut slot terakhir).
   async createResidentProfile({ uid, name, room, label: displayLabel, email }) {
     init();
-    try {
-      await db.collection('users').doc(uid).create({
+    const userRef = db.collection('users').doc(uid);
+    const created = await db.runTransaction(async (tx) => {
+      if ((await tx.get(userRef)).exists) return false; // sudah ada: aman dipanggil ulang
+
+      const roomSnap = await tx.get(roomRef(room));
+      const lenient = roomSnap.exists ? false : await readLenient(tx);
+      const ops = planRoomChanges({
+        oldCounted: false, newCounted: true, newRoom: room,
+        getRoom: () => (roomSnap.exists ? roomSnap.data() : undefined), lenient, requireActive: true,
+      });
+      writeRoomOps(tx, ops);
+      tx.create(userRef, {
         name, room, label: displayLabel, email, role: 'resident', status: 'pending', fcmTokens: [],
         createdAt: FieldValue.serverTimestamp(),
       });
-    } catch (err) {
-      if (err.code === 6) return { created: false, profile: await this.getUser(uid) }; // sudah ada
-      throw err;
-    }
+      return true;
+    });
+    if (!created) return { created: false, profile: await this.getUser(uid) };
     return { created: true, profile: { id: uid, name, room, label: displayLabel, role: 'resident', status: 'pending' } };
   },
 
+  // Perubahan status/kamar menjaga hitungan penghuni kamar dalam satu transaksi.
   async updateResident(uid, patch) {
     init();
     const ref = db.collection('users').doc(uid);
-    const before = await ref.get();
-    if (!before.exists || before.get('role') !== 'resident') return null;
-    await ref.update({ ...patch, updatedAt: FieldValue.serverTimestamp() });
-    const after = await ref.get();
-    return {
-      profile: {
-        id: uid, name: after.get('name'), room: after.get('room'), label: label(after),
-        role: 'resident', status: after.get('status'),
-      },
-      previousStatus: before.get('status'),
-      fcmTokens: after.get('fcmTokens') || [],
-    };
+    return db.runTransaction(async (tx) => {
+      const before = await tx.get(ref);
+      if (!before.exists || before.get('role') !== 'resident') return null;
+
+      const oldRoom = before.get('room');
+      const newRoom = patch.room ?? oldRoom;
+      const newStatus = patch.status ?? before.get('status');
+
+      let ops = [];
+      if (patch.status !== undefined || patch.room !== undefined) {
+        const known = new Map();
+        for (const number of new Set([oldRoom, newRoom])) {
+          if (!number) continue;
+          const snap = await tx.get(roomRef(number));
+          if (snap.exists) known.set(number, snap.data());
+        }
+        const lenient = known.has(newRoom) ? false : await readLenient(tx);
+        ops = planRoomChanges({
+          oldCounted: countsTowardRoom(before.get('status')), oldRoom,
+          newCounted: countsTowardRoom(newStatus), newRoom,
+          getRoom: (n) => known.get(n), lenient, requireActive: newRoom !== oldRoom,
+        });
+      }
+
+      writeRoomOps(tx, ops);
+      tx.update(ref, { ...patch, updatedAt: FieldValue.serverTimestamp() });
+      return {
+        profile: {
+          id: uid, name: patch.name ?? before.get('name'), room: newRoom,
+          label: patch.label ?? label(before), role: 'resident', status: newStatus,
+        },
+        previousStatus: before.get('status'),
+        fcmTokens: before.get('fcmTokens') || [],
+      };
+    });
+  },
+
+  // --- Kamar ---
+  async listAvailableRooms() {
+    init();
+    const snap = await db.collection('rooms').where('active', '==', true).get();
+    return snap.docs
+      .map((d) => d.data())
+      .filter((r) => r.occupants < r.capacity)
+      .map(({ number, capacity, occupants }) => ({ number, capacity, occupants }))
+      .sort(byNumber);
+  },
+
+  async createRooms(numbers, capacity, { strict = false } = {}) {
+    init();
+    const refs = numbers.map(roomRef);
+    const existing = new Set((await db.getAll(...refs)).filter((s) => s.exists).map((s) => s.id));
+    if (strict && existing.size) throw new HttpError(409, `Kamar ${[...existing][0]} sudah ada.`);
+
+    // Isi awal hitungan dari penghuni yang sudah memakai nomor itu (kamar dibuat setelah penghuni mendaftar).
+    const residents = await db.collection('users').where('role', '==', 'resident').get();
+    const counts = new Map();
+    residents.docs.forEach((d) => {
+      if (countsTowardRoom(d.get('status'))) counts.set(d.get('room'), (counts.get(d.get('room')) ?? 0) + 1);
+    });
+
+    const created = [];
+    const skipped = [];
+    const batch = db.batch();
+    numbers.forEach((number) => {
+      if (existing.has(number)) { skipped.push(number); return; }
+      batch.set(roomRef(number), {
+        number, capacity, occupants: counts.get(number) ?? 0, active: true, autoCreated: false,
+        createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      });
+      created.push(number);
+    });
+    if (created.length) await batch.commit();
+    return { created, skipped };
+  },
+
+  async updateRoom(number, patch) {
+    init();
+    return db.runTransaction(async (tx) => {
+      const snap = await tx.get(roomRef(number));
+      if (!snap.exists) throw new HttpError(404, `Kamar ${number} tidak ditemukan.`);
+      if (patch.capacity !== undefined && patch.capacity < snap.get('occupants')) {
+        throw new HttpError(400, `Kapasitas tidak boleh kurang dari jumlah penghuni saat ini (${snap.get('occupants')}).`);
+      }
+      tx.update(snap.ref, { ...patch, updatedAt: FieldValue.serverTimestamp() });
+      return { ...snap.data(), ...patch };
+    });
   },
 
   async createPackage({ residentId, courier, trackingNumber, boxId, photo }) {
@@ -180,9 +290,17 @@ export const firebaseStore = {
     return { pkg: { id: ref.id, residentId: null }, matched: false };
   },
 
+  // Paket milik pembuka dan teman sekamarnya ikut ditandai diambil (satu kamar boleh beberapa penghuni).
   async markPickedForUser(userId, at) {
     init();
-    const snap = await db.collection('packages').where('residentId', '==', userId).where('status', '==', 'stored').get();
+    const ids = new Set([userId]);
+    const opener = await db.collection('users').doc(userId).get();
+    const room = opener.exists ? opener.get('room') : null;
+    if (room) {
+      const mates = await db.collection('users').where('room', '==', room).get();
+      mates.docs.filter((d) => d.get('role') === 'resident').forEach((d) => ids.add(d.id));
+    }
+    const snap = await db.collection('packages').where('residentId', 'in', [...ids]).where('status', '==', 'stored').get();
     if (snap.empty) return 0;
     const batch = db.batch();
     snap.docs.forEach((d) => batch.update(d.ref, { status: 'picked', pickedAt: Timestamp.fromMillis(at), pickedBy: userId }));

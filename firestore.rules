@@ -51,6 +51,13 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Data kamar (kapasitas dan keterisian): hanya admin yang membaca. Penghuni baru memakai GET /api/rooms.
+    // Semua penulisan lewat server (transaksi).
+    match /rooms/{roomId} {
+      allow read: if signedIn() && isAdmin();
+      allow write: if false;
+    }
+
     // PIN dan hash-nya tidak pernah boleh diakses klien.
     match /pins/{pinId} {
       allow read, write: if false;

@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../errors.js';
+import { countsTowardRoom, isLenient, planRoomChanges } from '../services/roomRules.js';
 
 export const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../uploads');
 
@@ -26,6 +27,7 @@ const users = [
 const WAITING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 let pinSettings = { ttlMinutes: 30, previousTtlMinutes: null, updatedBy: null, updatedAt: null };
+const rooms = new Map(); // nomor -> {number, capacity, occupants, active, autoCreated}
 const packages = [];
 const pins = [];
 const logs = new Map();
@@ -33,6 +35,17 @@ const boxes = new Map();
 
 const isLive = (pin, now = Date.now()) => pin.active && (pin.expiresAt === null || pin.expiresAt > now);
 const publicUser = ({ id, name, room, label, role, status }) => ({ id, name, room, label, role, status });
+const countOccupants = (number) =>
+  users.filter((u) => u.role === 'resident' && u.room === number && countsTowardRoom(u.status)).length;
+const byNumber = (a, b) => a.number.localeCompare(b.number, 'en', { numeric: true });
+
+function applyRoomOps(ops) {
+  for (const { number, delta, create } of ops) {
+    if (create) rooms.set(number, { number, capacity: create.capacity, occupants: 0, active: true, autoCreated: true });
+    const room = rooms.get(number);
+    room.occupants = Math.max(0, room.occupants + delta);
+  }
+}
 const tokenId = (token) => (token.startsWith('demo:') ? token.slice(5) : '');
 
 export const memoryStore = {
@@ -71,6 +84,10 @@ export const memoryStore = {
   async createResidentProfile({ uid, name, room, label }) {
     const existing = users.find((u) => u.id === uid);
     if (existing) return { created: false, profile: publicUser(existing) };
+    applyRoomOps(planRoomChanges({
+      oldCounted: false, newCounted: true, newRoom: room,
+      getRoom: (n) => rooms.get(n), lenient: isLenient([...rooms.values()]), requireActive: true,
+    }));
     const user = { id: uid, name, room, label, role: 'resident', status: 'pending', fcmTokens: [] };
     users.push(user);
     return { created: true, profile: publicUser(user) };
@@ -81,8 +98,51 @@ export const memoryStore = {
     const user = users.find((u) => u.id === uid && u.role === 'resident');
     if (!user) return null;
     const before = user.status;
+    applyRoomOps(planRoomChanges({
+      oldCounted: countsTowardRoom(user.status), oldRoom: user.room,
+      newCounted: countsTowardRoom(patch.status ?? user.status), newRoom: patch.room ?? user.room,
+      getRoom: (n) => rooms.get(n), lenient: isLenient([...rooms.values()]),
+      requireActive: patch.room !== undefined && patch.room !== user.room,
+    }));
     Object.assign(user, patch);
     return { profile: publicUser(user), previousStatus: before, fcmTokens: user.fcmTokens };
+  },
+
+  // --- Kamar ---
+  async listAvailableRooms() {
+    return [...rooms.values()]
+      .filter((r) => r.active && r.occupants < r.capacity)
+      .sort(byNumber)
+      .map(({ number, capacity, occupants }) => ({ number, capacity, occupants }));
+  },
+
+  async listRooms() {
+    return [...rooms.values()].sort(byNumber).map((r) => ({ ...r }));
+  },
+
+  async createRooms(numbers, capacity, { strict = false } = {}) {
+    const created = [];
+    const skipped = [];
+    for (const number of numbers) {
+      if (rooms.has(number)) {
+        if (strict) throw new HttpError(409, `Kamar ${number} sudah ada.`);
+        skipped.push(number);
+        continue;
+      }
+      rooms.set(number, { number, capacity, occupants: countOccupants(number), active: true, autoCreated: false });
+      created.push(number);
+    }
+    return { created, skipped };
+  },
+
+  async updateRoom(number, patch) {
+    const room = rooms.get(number);
+    if (!room) throw new HttpError(404, `Kamar ${number} tidak ditemukan.`);
+    if (patch.capacity !== undefined && patch.capacity < room.occupants) {
+      throw new HttpError(400, `Kapasitas tidak boleh kurang dari jumlah penghuni saat ini (${room.occupants}).`);
+    }
+    Object.assign(room, patch);
+    return { ...room };
   },
 
   async listAdmins() {
@@ -143,10 +203,16 @@ export const memoryStore = {
     return { pkg, matched: false };
   },
 
+  // Paket milik pembuka dan teman sekamarnya ikut ditandai diambil (satu kamar boleh beberapa penghuni).
   async markPickedForUser(userId, at) {
+    const opener = users.find((u) => u.id === userId);
+    const ids = new Set(
+      users.filter((u) => u.role === 'resident' && opener?.room && u.room === opener.room).map((u) => u.id),
+    );
+    ids.add(userId);
     let count = 0;
     for (const p of packages) {
-      if (p.residentId === userId && p.status === 'stored') {
+      if (ids.has(p.residentId) && p.status === 'stored') {
         Object.assign(p, { status: 'picked', pickedAt: new Date(at).toISOString(), pickedBy: userId });
         count += 1;
       }

@@ -1,4 +1,4 @@
-import { COURIERS } from './config.js';
+import { COURIERS, config } from './config.js';
 import { HttpError } from './errors.js';
 
 const BOX_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
@@ -38,7 +38,7 @@ export function parsePackageInput(body, file, defaultBoxId) {
 }
 
 const NAME_RE = /^[\p{L}][\p{L} .'-]{1,59}$/u;
-const ROOM_RE = /^[A-Za-z0-9-]{1,10}$/;
+const ROOM_RE = /^\d{1,3}[A-Za-z]?$/;
 
 // "Rina Aulia" + "12" -> "Rina A. · Kamar 12" (nama belakang disingkat untuk dropdown publik)
 export function makeLabel(name, room) {
@@ -49,14 +49,55 @@ export function makeLabel(name, room) {
 
 function cleanName(value) {
   const name = String(value ?? '').trim().replace(/\s+/g, ' ');
-  if (!NAME_RE.test(name)) throw new HttpError(400, 'Nama harus 2–60 karakter huruf.');
+  if (!NAME_RE.test(name)) throw new HttpError(400, 'Tulis nama asli (huruf saja, 2–60 karakter), bukan nama akun atau email.');
   return name;
 }
 
-function cleanRoom(value) {
-  const room = String(value ?? '').trim();
-  if (!ROOM_RE.test(room)) throw new HttpError(400, 'Nomor kamar tidak valid.');
-  return room;
+// Nomor kamar: 1–3 angka, boleh diikuti satu huruf (12, 7, 07, 12A). Disimpan ternormalisasi:
+// angka minimal 2 digit tanpa nol berlebih, huruf kapital ("7" -> "07", "12a" -> "12A").
+export function normalizeRoom(value) {
+  const raw = String(value ?? '').trim();
+  const match = ROOM_RE.exec(raw);
+  const digits = match ? parseInt(raw, 10) : 0;
+  if (!match || digits < 1) {
+    throw new HttpError(400, 'Format kamar tidak sesuai. Contoh yang benar: 12, 07, atau 12A.');
+  }
+  return String(digits).padStart(2, '0') + raw.slice(-1).replace(/\d/, '').toUpperCase();
+}
+
+const cleanRoom = normalizeRoom;
+
+export function cleanCapacity(value) {
+  const { min, max } = config.roomCapacity;
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new HttpError(400, `Kapasitas harus bilangan bulat ${min}–${max}.`);
+  }
+  return value;
+}
+
+export function parseRoomInput(body) {
+  return { number: normalizeRoom(body?.number), capacity: cleanCapacity(body?.capacity) };
+}
+
+// Rentang kamar bernomor murni (tanpa huruf): from..to, maksimal 100 sekaligus.
+export function parseRoomRange(body) {
+  const { from, to } = body ?? {};
+  const ok = (n) => Number.isInteger(n) && n >= 1 && n <= 999;
+  if (!ok(from) || !ok(to) || to < from) throw new HttpError(400, 'Rentang kamar tidak valid (angka 1–999, akhir ≥ awal).');
+  if (to - from + 1 > 100) throw new HttpError(400, 'Maksimal 100 kamar sekaligus.');
+  const numbers = Array.from({ length: to - from + 1 }, (_, i) => normalizeRoom(String(from + i)));
+  return { numbers, capacity: cleanCapacity(body?.capacity) };
+}
+
+export function parseRoomPatch(body) {
+  const patch = {};
+  if (body?.capacity !== undefined) patch.capacity = cleanCapacity(body.capacity);
+  if (body?.active !== undefined) {
+    if (typeof body.active !== 'boolean') throw new HttpError(400, '"active" harus true atau false.');
+    patch.active = body.active;
+  }
+  if (!Object.keys(patch).length) throw new HttpError(400, 'Tidak ada data yang diubah.');
+  return patch;
 }
 
 export function parseRegisterInput(body) {
