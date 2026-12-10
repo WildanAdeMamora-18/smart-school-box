@@ -66,3 +66,11 @@ Semua log memakai cap waktu `[detik.milidetik]`. Perintah (ketik huruf lalu Ente
 **Perbaikan perangkat keras bila terbukti reset:** catu solenoid dari adaptor sendiri (COM/NO relay), dioda flyback (1N4007) paralel di solenoid (pita ke positif), adaptor USB 5 V / 2 A untuk ESP32 dengan kabel bagus, dan jangan mengambil daya solenoid dari pin 5V/VIN ESP32.
 
 **Kode galat MQTT (`MQTT gagal (kode N)`):** `-3` gagal membuka sambungan TCP (jaringan atau IP broker salah), `-4` waktu habis, `-5`/`-6` sambungan terputus saat baca/tulis. Nilai `-3` berarti cek dulu: SSID WiFi, IP laptop di `MQTT_HOST`, broker menyala, firewall port 1883.
+
+## Pengaman dan pedoman kode
+- **Pemutus darurat solenoid:** timer perangkat keras (`HARD_CAP_MS`, 12 detik) mematikan solenoid walau `loop()` macet. Bila aktif, log menulis `PEMUTUS DARURAT aktif`.
+- **Watchdog (`ENABLE_WATCHDOG`):** ESP32 restart bila loop macet lebih dari 30 detik; solenoid otomatis LOW saat boot. Bila kompilasi gagal di baris `esp_task_wdt`, set ke 0.
+- **Peringatan putaran lambat:** log `PERINGATAN: satu putaran loop memakan N ms` bila pengiriman jaringan menahan program lebih dari 1,5 detik.
+- **Aturan waktu:** selisih waktu SELALU memakai `sejak(t)` (memanggil `millis()` segar). Jangan menyimpan `millis()` di variabel lalu memakainya setelah memanggil fungsi lain (itu penyebab bug solenoid terkunci 1 ms).
+- Saat solenoid menyala (`doorUnlocked`), jangan menjalankan operasi yang bisa memblokir (kirim MQTT, tulis flash besar). Event hanya disimpan dan dikirim setelah kunci menutup.
+- Setiap perubahan logika pintu diuji dengan skenario: PIN benar tanpa membuka pintu (kunci menutup setelah 8 detik), buka lalu tutup (menutup 1 detik setelah tertutup), PIN salah 5 kali (lockout), WiFi/MQTT putus saat membuka.

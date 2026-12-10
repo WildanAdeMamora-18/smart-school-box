@@ -21,11 +21,23 @@
 #include <math.h>
 #include <stdarg.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include "config.h"
 
 // Perintah diagnosa lewat Serial Monitor (115200): T = tes solenoid 1,5 detik, S = status, H = bantuan.
 // Hanya bisa dipakai bila kabel USB tersambung. Ubah ke 0 untuk versi akhir.
 #define ENABLE_SERIAL_DIAG 1
+
+// Watchdog: ESP32 restart sendiri bila loop macet lebih dari 30 detik (solenoid otomatis terkunci saat restart).
+// Bila kompilasi gagal di baris esp_task_wdt, ubah ke 0.
+#define ENABLE_WATCHDOG 1
+#if ENABLE_WATCHDOG
+#include <esp_task_wdt.h>
+#endif
+
+// Batas mutlak solenoid menyala. Dipotong oleh timer perangkat keras yang TIDAK bergantung pada loop(),
+// jadi walau program macet, koil tidak dibiarkan menyala (panas) dan pintu tidak terbuka terus.
+const unsigned long HARD_CAP_MS = 12000;
 
 // ===============================
 // PIN KOMPONEN (sama dengan prototipe awal)
@@ -114,6 +126,13 @@ uint8_t beepLeft = 0;
 bool beepIsOn = false;
 
 unsigned long lastWifiTry = 0, lastMqttTry = 0, lastPurge = 0;
+
+// ===============================
+// WAKTU: selisih selalu dihitung dari millis() yang segar. JANGAN menyimpan millis() di variabel
+// "now" lalu dipakai lintas pemanggilan fungsi: unlockDoor() mencatat waktu yang lebih baru daripada
+// "now" di awal loop, sehingga selisih unsigned meluap (bug solenoid terkunci 1 ms).
+// ===============================
+static inline unsigned long sejak(unsigned long t) { return millis() - t; }
 
 // ===============================
 // LOG BERCAP WAKTU: [detik.milidetik] pesan  (bukan "logf": bentrok dengan fungsi matematika C)
@@ -343,6 +362,25 @@ float jarakAtauNan() {
 // ===============================
 // PINTU
 // ===============================
+// Pemutus darurat: callback timer perangkat keras mematikan solenoid walau loop() sedang macet.
+volatile bool hardCutFired = false;
+esp_timer_handle_t hardCutTimer = nullptr;
+
+static void hardCutCallback(void*) {
+  digitalWrite(SOLENOID_PIN, LOW);
+  hardCutFired = true;
+}
+
+static void armHardCut() {
+  if (!hardCutTimer) return;
+  esp_timer_stop(hardCutTimer);                                    // galat bila belum jalan: diabaikan
+  esp_timer_start_once(hardCutTimer, (uint64_t)HARD_CAP_MS * 1000ULL);
+}
+
+static void disarmHardCut() {
+  if (hardCutTimer) esp_timer_stop(hardCutTimer);
+}
+
 // Jejak "sedang membuka" disimpan di flash SEBELUM solenoid menyala. Bila ESP32 mati/reset saat
 // solenoid menyala, boot berikutnya melaporkannya (lihat setup) sehingga penyebabnya jelas.
 void unlockDoor(const char* type, const char* pinHash) {
@@ -356,12 +394,14 @@ void unlockDoor(const char* type, const char* pinHash) {
   waitingToLock = false;
   failCount = 0;
   unlockStart = millis();                          // jendela buka dihitung dari sini
+  armHardCut();
   beepPattern(150, 0, 1);
   logt("PIN benar - KUNCI TERBUKA (solenoid ON, pintu %s)", doorWasOpened ? "terbuka" : "tertutup");
 }
 
 void lockDoor(const char* reason) {
   digitalWrite(SOLENOID_PIN, LOW);
+  disarmHardCut();
   prefs.putUChar("unl", 0);
   bool cycleDone = doorWasOpened;     // pintu sempat dibuka lalu ditutup
   unsigned long onMs = millis() - unlockStart;
@@ -553,6 +593,11 @@ void setup() {
   }
   loadAll();
 
+  esp_timer_create_args_t cutArgs = {};
+  cutArgs.callback = hardCutCallback;
+  cutArgs.name = "kunci-darurat";
+  esp_timer_create(&cutArgs, &hardCutTimer);
+
   BASE = String(MQTT_PREFIX) + "/" + BOX_ID;
   clientId = String("parcelbox-") + BOX_ID;   // tetap, agar sesi persisten bekerja
 
@@ -585,45 +630,66 @@ void setup() {
   logt("Diagnosa serial aktif: ketik T (tes solenoid), S (status), H (bantuan) lalu Enter.");
 #endif
   beepPattern(100, 0, 1);
+
+#if ENABLE_WATCHDOG
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  esp_task_wdt_config_t wdtCfg = {};
+  wdtCfg.timeout_ms = 30000;
+  wdtCfg.idle_core_mask = 0;
+  wdtCfg.trigger_panic = true;
+  esp_task_wdt_reconfigure(&wdtCfg);
+#else
+  esp_task_wdt_init(30, true);
+#endif
+  esp_task_wdt_add(NULL);
+#endif
 }
 
 void loop() {
-  unsigned long now = millis();
+#if ENABLE_WATCHDOG
+  esp_task_wdt_reset();
+#endif
+  // Deteksi macet: putaran yang terlalu lama (biasanya pengiriman MQTT/WiFi yang menunggu).
+  static unsigned long lastLoopAt = 0;
+  if (lastLoopAt != 0 && sejak(lastLoopAt) > 1500) logt("PERINGATAN: satu putaran loop memakan %lu ms", sejak(lastLoopAt));
+  lastLoopAt = millis();
+
   updateBuzzer();
 #if ENABLE_SERIAL_DIAG
   while (Serial.available()) handleSerialCommand((char)Serial.read());
 #endif
 
+  // Pemutus darurat solenoid sudah memotong daya: samakan keadaan program.
+  if (hardCutFired) {
+    hardCutFired = false;
+    if (doorUnlocked) lockDoor("PEMUTUS DARURAT aktif (solenoid melewati batas waktu mutlak)");
+  }
+
   // Koneksi: WiFi dan MQTT dicoba ulang tanpa memblokir
   if (WiFi.status() != WL_CONNECTED) {
-    if (now - lastWifiTry > 10000) { lastWifiTry = now; WiFi.reconnect(); }
+    if (sejak(lastWifiTry) > 10000) { lastWifiTry = millis(); WiFi.reconnect(); }
   } else {
     mqtt.loop();
-    if (!mqtt.connected() && now - lastMqttTry > 5000) {
-      lastMqttTry = now;
+    if (!mqtt.connected() && sejak(lastMqttTry) > 5000) {
+      lastMqttTry = millis();
       if (!connectMqtt()) logt("MQTT gagal (kode %d) ke %s:%d", (int)mqtt.lastError(), MQTT_HOST, MQTT_PORT);
     }
-    // Coba kirim ulang antrean bila ada event yang tertinggal
+    // Coba kirim ulang antrean bila ada event yang tertinggal. Tidak saat solenoid menyala:
+    // pengiriman bisa menahan program beberapa detik.
     static unsigned long lastFlush = 0;
-    // Tidak mengirim saat solenoid menyala: pengiriman bisa menahan program beberapa detik.
-    if (mqtt.connected() && evCount > 0 && !doorUnlocked && now - lastFlush > 2000) { lastFlush = now; flushQueue(); }
+    if (mqtt.connected() && evCount > 0 && !doorUnlocked && sejak(lastFlush) > 2000) { lastFlush = millis(); flushQueue(); }
   }
 
   // Buang PIN kedaluwarsa tiap menit
-  if (now - lastPurge > 60000) {
-    lastPurge = now;
+  if (sejak(lastPurge) > 60000) {
+    lastPurge = millis();
     if (purgeExpired()) savePins();
   }
 
   // Keypad
-  if (input.length() > 0 && now - lastKeyAt > INPUT_IDLE_MS) { input = ""; Serial.println("\nInput kedaluwarsa"); }
+  if (input.length() > 0 && sejak(lastKeyAt) > INPUT_IDLE_MS) { input = ""; Serial.println("\nInput kedaluwarsa"); }
   char key = keypad.getKey();
   if (key && !doorUnlocked) handleKey(key);
-
-  // Segarkan "now": unlockDoor() (dipanggil dari keypad di atas) mencatat unlockStart = millis() yang
-  // lebih baru daripada "now" di awal putaran. Tanpa ini now - unlockStart menjadi negatif (overflow
-  // unsigned), batas waktu dianggap lewat, dan solenoid langsung dikunci lagi dalam ~1 ms.
-  now = millis();
 
   // Sensor pintu dan kunci otomatis
   int doorState = digitalRead(DOOR_PIN);
@@ -634,16 +700,16 @@ void loop() {
   }
   if (doorUnlocked) {
     static unsigned long lastBeat = 0;
-    if (now - lastBeat >= 1000) {                     // detak: celah waktu di log = program sempat macet
-      lastBeat = now;
-      logt("solenoid ON %lu ms | pintu %s | heap %u", now - unlockStart,
+    if (sejak(lastBeat) >= 1000) {                    // detak: celah waktu di log = program sempat macet
+      lastBeat = millis();
+      logt("solenoid ON %lu ms | pintu %s | heap %u", sejak(unlockStart),
            doorState == DOOR_CLOSED_LEVEL ? "tertutup" : "terbuka", (unsigned)ESP.getFreeHeap());
     }
     if (doorState != DOOR_CLOSED_LEVEL) { doorWasOpened = true; waitingToLock = false; }
     if (doorWasOpened && doorState == DOOR_CLOSED_LEVEL) {
-      if (!waitingToLock) { waitingToLock = true; doorClosedTime = now; }
-      else if (now - doorClosedTime >= LOCK_DELAY_AFTER_CLOSE) lockDoor("pintu sudah ditutup");
-    } else if (!waitingToLock && now - unlockStart >= MAX_UNLOCK_TIME) {
+      if (!waitingToLock) { waitingToLock = true; doorClosedTime = millis(); }
+      else if (sejak(doorClosedTime) >= LOCK_DELAY_AFTER_CLOSE) lockDoor("pintu sudah ditutup");
+    } else if (!waitingToLock && sejak(unlockStart) >= MAX_UNLOCK_TIME) {
       lockDoor("batas waktu buka habis");
     }
   }
@@ -653,8 +719,8 @@ void loop() {
   static bool paketAda = false;
   static int presentReads = 0;
   static float lastEmptyCm = NAN;
-  if (now - lastUltra >= ULTRASONIC_INTERVAL) {
-    lastUltra = now;
+  if (sejak(lastUltra) >= ULTRASONIC_INTERVAL) {
+    lastUltra = millis();
     float jarak = bacaJarakCM();
     if (jarak > 2.0 && jarak < JARAK_PAKET_CM) {
       if (!paketAda && !doorUnlocked && ++presentReads >= PACKAGE_CONFIRM_READS) {
