@@ -44,3 +44,25 @@ Jalankan broker dan server, lalu `npm run dev:box` di `server/` (simulator denga
 3. Minta PIN lewat server (`POST /api/pins/redeem`), ketik 6 digit + `#`: pintu terbuka dan event `open_user` terkirim.
 4. Buka lalu tutup pintu: setelah 1 detik terkunci kembali dan `door_closed` terkirim.
 5. Cabut WiFi, ketik PIN master/PIN yang sudah tersimpan: event masuk antrean dan terkirim saat tersambung lagi.
+
+## Diagnosa dengan Serial Monitor (115200)
+Semua log memakai cap waktu `[detik.milidetik]`. Perintah (ketik huruf lalu Enter; aktif bila `ENABLE_SERIAL_DIAG` bernilai 1):
+
+| Perintah | Fungsi |
+|---|---|
+| `T` | Tes solenoid 1,5 detik tanpa WiFi/MQTT/keypad. Memisahkan masalah perangkat keras dari firmware. |
+| `S` | Status: WiFi, MQTT, jumlah PIN, antrean event, jam, kondisi pintu, total reset saat solenoid menyala. |
+| `H` | Bantuan. |
+
+**Menemukan penyebab solenoid yang "klik lalu menutup lagi":**
+1. Saat boot, log mencetak `penyebab: ...` (POWERON, BROWNOUT, WATCHDOG, dan seterusnya).
+2. Sebelum solenoid menyala, firmware menulis jejak ke flash. Bila ESP32 reset saat solenoid masih menyala, boot berikutnya mencetak `!!! BOOT INI TERJADI SAAT SOLENOID MASIH MENYALA`. Itu bukti pasti bahwa catu daya jatuh atau ada lonjakan, bukan kesalahan program.
+3. Selama solenoid menyala, log mencetak detak tiap 1 detik (`solenoid ON ... ms`). Celah waktu di antara baris berarti program sempat macet. Baris `Pintu terkunci kembali: <alasan> (solenoid ON selama N ms)` menunjukkan kenapa dan kapan kunci menutup (pintu ditutup, atau batas 8 detik).
+4. Hasil tes `T`:
+   - Selesai tanpa reset: catu daya kuat untuk solenoid sendirian. Coba lagi saat WiFi aktif (kemungkinan bebannya bertumpuk).
+   - ESP32 reset: catu daya atau lonjakan. Lihat perbaikan di bawah.
+   - Solenoid tidak bergerak, tidak ada reset: relay, kabel, atau solenoid.
+
+**Perbaikan perangkat keras bila terbukti reset:** catu solenoid dari adaptor sendiri (COM/NO relay), dioda flyback (1N4007) paralel di solenoid (pita ke positif), adaptor USB 5 V / 2 A untuk ESP32 dengan kabel bagus, dan jangan mengambil daya solenoid dari pin 5V/VIN ESP32.
+
+**Kode galat MQTT (`MQTT gagal (kode N)`):** `-3` gagal membuka sambungan TCP (jaringan atau IP broker salah), `-4` waktu habis, `-5`/`-6` sambungan terputus saat baca/tulis. Nilai `-3` berarti cek dulu: SSID WiFi, IP laptop di `MQTT_HOST`, broker menyala, firewall port 1883.

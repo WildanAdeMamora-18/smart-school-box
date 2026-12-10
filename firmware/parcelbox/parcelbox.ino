@@ -19,7 +19,13 @@
 #include <mbedtls/md.h>
 #include <sys/time.h>
 #include <math.h>
+#include <stdarg.h>
+#include <esp_system.h>
 #include "config.h"
+
+// Perintah diagnosa lewat Serial Monitor (115200): T = tes solenoid 1,5 detik, S = status, H = bantuan.
+// Hanya bisa dipakai bila kabel USB tersambung. Ubah ke 0 untuk versi akhir.
+#define ENABLE_SERIAL_DIAG 1
 
 // ===============================
 // PIN KOMPONEN (sama dengan prototipe awal)
@@ -108,6 +114,34 @@ uint8_t beepLeft = 0;
 bool beepIsOn = false;
 
 unsigned long lastWifiTry = 0, lastMqttTry = 0, lastPurge = 0;
+
+// ===============================
+// LOG BERCAP WAKTU: [detik.milidetik] pesan  (bukan "logf": bentrok dengan fungsi matematika C)
+// ===============================
+void logt(const char* fmt, ...) {
+  char buf[220];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  unsigned long ms = millis();
+  Serial.printf("[%lu.%03lu] %s\n", ms / 1000, ms % 1000, buf);
+}
+
+const char* resetReasonText(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON:   return "POWERON (daya baru menyala / listrik sempat putus)";
+    case ESP_RST_SW:        return "SOFTWARE (restart dari program)";
+    case ESP_RST_PANIC:     return "PANIC (program crash)";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:       return "WATCHDOG (program macet terlalu lama)";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT (tegangan jatuh: catu daya kurang kuat / ada lonjakan)";
+    case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+    case ESP_RST_EXT:       return "TOMBOL EN/RESET ditekan";
+    default:                return "LAIN-LAIN";
+  }
+}
 
 // ===============================
 // BUZZER (tidak memakai delay)
@@ -252,10 +286,11 @@ String eventJson(const EventRec& e) {
 }
 
 // Kirim semua event antre berurutan; berhenti di kegagalan pertama dan coba lagi nanti.
-void flushQueue() {
+// maxEvents membatasi lama blokir (tiap publish QoS 1 menunggu balasan broker).
+void flushQueue(int maxEvents = 3) {
   if (!mqtt.connected() || evCount == 0) return;
   int sent = 0;
-  while (sent < evCount) {
+  while (sent < evCount && sent < maxEvents) {
     if (!mqtt.publish(BASE + "/event", eventJson(evq[sent]), false, 1)) break;
     sent++;
   }
@@ -263,11 +298,12 @@ void flushQueue() {
     for (int i = sent; i < evCount; i++) evq[i - sent] = evq[i];
     evCount -= sent;
     saveQueue();
-    Serial.printf("Event terkirim: %d, sisa antrean: %d\n", sent, evCount);
+    logt("Event terkirim: %d, sisa antrean: %d", sent, evCount);
   }
 }
 
-void queueEvent(const char* type, const char* pinHash, float distBefore, float distAfter) {
+// flushNow=false: hanya simpan; dikirim nanti oleh loop (dipakai saat pintu dibuka agar tidak memblokir).
+void queueEvent(const char* type, const char* pinHash, float distBefore, float distAfter, bool flushNow = true) {
   if (evCount >= MAX_QUEUE) {                       // antrean penuh: buang yang terlama
     for (int i = 1; i < evCount; i++) evq[i - 1] = evq[i];
     evCount--;
@@ -281,8 +317,8 @@ void queueEvent(const char* type, const char* pinHash, float distBefore, float d
   e.distBefore = distBefore;
   e.distAfter = distAfter;
   saveQueue();
-  Serial.printf("Event: %s\n", type);
-  flushQueue();
+  logt("Event: %s (antre: %d)", type, evCount);
+  if (flushNow) flushQueue();
 }
 
 // ===============================
@@ -307,26 +343,32 @@ float jarakAtauNan() {
 // ===============================
 // PINTU
 // ===============================
+// Jejak "sedang membuka" disimpan di flash SEBELUM solenoid menyala. Bila ESP32 mati/reset saat
+// solenoid menyala, boot berikutnya melaporkannya (lihat setup) sehingga penyebabnya jelas.
 void unlockDoor(const char* type, const char* pinHash) {
+  distanceAtUnlock = jarakAtauNan();               // ukur sebelum solenoid menyala (noise)
+  doorWasOpened = (digitalRead(DOOR_PIN) != DOOR_CLOSED_LEVEL);
+  queueEvent(type, pinHash, distanceAtUnlock, NAN, false);   // simpan saja; dikirim setelah kunci
+  prefs.putUChar("unl", 1);
+
   digitalWrite(SOLENOID_PIN, HIGH);
   doorUnlocked = true;
-  doorWasOpened = (digitalRead(DOOR_PIN) != DOOR_CLOSED_LEVEL);
   waitingToLock = false;
-  unlockStart = millis();
-  distanceAtUnlock = jarakAtauNan();
   failCount = 0;
+  unlockStart = millis();                          // jendela buka dihitung dari sini
   beepPattern(150, 0, 1);
-  Serial.println("PIN benar - KUNCI TERBUKA");
-  queueEvent(type, pinHash, distanceAtUnlock, NAN);
+  logt("PIN benar - KUNCI TERBUKA (solenoid ON, pintu %s)", doorWasOpened ? "terbuka" : "tertutup");
 }
 
-void lockDoor() {
+void lockDoor(const char* reason) {
   digitalWrite(SOLENOID_PIN, LOW);
+  prefs.putUChar("unl", 0);
   bool cycleDone = doorWasOpened;     // pintu sempat dibuka lalu ditutup
+  unsigned long onMs = millis() - unlockStart;
   doorUnlocked = false;
   doorWasOpened = false;
   waitingToLock = false;
-  Serial.println("Pintu terkunci kembali");
+  logt("Pintu terkunci kembali: %s (solenoid ON selama %lu ms)", reason, onMs);
   if (cycleDone) queueEvent("door_closed", nullptr, distanceAtUnlock, jarakAtauNan());
 }
 
@@ -340,10 +382,10 @@ void registerFailure() {
     failCount = 0;
     lockoutUntil = millis() + LOCKOUT_MS;
     beepPattern(600, 150, 2);
-    Serial.println("Terlalu banyak PIN salah: keypad dikunci sementara");
+    logt("Terlalu banyak PIN salah: keypad dikunci %lu detik", LOCKOUT_MS / 1000);
   } else {
     beepPattern(150, 150, 3);
-    Serial.println("PIN salah / tidak berlaku");
+    logt("PIN salah / tidak berlaku (salah beruntun: %d/%d)", failCount, MAX_FAILS);
   }
 }
 
@@ -371,7 +413,7 @@ void submitInput() {
       return;
     }
   } else if (!clockValid()) {
-    Serial.println("Jam belum valid: hanya PIN master yang diterima");
+    logt("Jam belum valid: hanya PIN master yang diterima");
   }
   registerFailure();
 }
@@ -412,7 +454,7 @@ void onMessage(String& topic, String& payload) {
     if (strlen(h) != 64) return;
     addPin(h, doc["userId"] | "", (int64_t)(doc["expiresAt"] | 0.0));
     savePins();
-    Serial.println("PIN baru diterima");
+    logt("PIN baru diterima dari server (total %d)", pinCount);
   } else if (kind == "pin/revoke") {
     int i = findPin(doc["hash"] | "");
     if (i >= 0) { removePinAt(i); savePins(); Serial.println("PIN dicabut"); }
@@ -429,7 +471,7 @@ void onMessage(String& topic, String& payload) {
     strlcpy(masterHash, strlen(mh) == 64 ? mh : "", sizeof(masterHash));
     savePins();
     saveMaster();
-    Serial.printf("Sinkronisasi: %d PIN, master %s\n", pinCount, masterHash[0] ? "ada" : "belum ada");
+    logt("Sinkronisasi: %d PIN, master %s", pinCount, masterHash[0] ? "ada" : "belum ada");
   }
 }
 
@@ -443,15 +485,52 @@ bool connectMqtt() {
   mqtt.subscribe(BASE + "/master/set", 1);
   mqtt.subscribe(BASE + "/sync", 1);
   mqtt.publish(BASE + "/status", "online", true, 1);   // memicu sync dari server
-  Serial.println("MQTT tersambung, status online dikirim");
+  logt("MQTT tersambung, status online dikirim");
   flushQueue();
   return true;
 }
 
 // ===============================
+// DIAGNOSA (Serial Monitor)
+// ===============================
+#if ENABLE_SERIAL_DIAG
+// Menyalakan solenoid 1,5 detik tanpa WiFi/MQTT/keypad: memisahkan masalah perangkat keras dari firmware.
+// Jejak "unl" disimpan dulu, jadi kalau ESP32 reset saat tes, boot berikutnya melaporkannya.
+void testSolenoid() {
+  if (doorUnlocked) { logt("Tes dibatalkan: pintu sedang dalam jendela buka"); return; }
+  logt("TES SOLENOID: ON 1500 ms. Jika ESP32 reset di sini = catu daya/lonjakan.");
+  prefs.putUChar("unl", 1);
+  digitalWrite(SOLENOID_PIN, HIGH);
+  unsigned long t0 = millis();
+  while (millis() - t0 < 1500) { logt("  ... solenoid ON %lu ms", millis() - t0); delay(250); }
+  digitalWrite(SOLENOID_PIN, LOW);
+  prefs.putUChar("unl", 0);
+  logt("TES SOLENOID selesai TANPA reset (catu daya cukup untuk solenoid + ESP32)");
+}
+
+void printStatus() {
+  logt("== STATUS == uptime %lu detik, heap bebas %u byte", millis() / 1000, (unsigned)ESP.getFreeHeap());
+  logt("WiFi: %s | SSID %s | IP %s | RSSI %d dBm", WiFi.status() == WL_CONNECTED ? "tersambung" : "TERPUTUS",
+       WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+  logt("MQTT: %s -> %s:%d | antrean event %d", mqtt.connected() ? "tersambung" : "TERPUTUS", MQTT_HOST, MQTT_PORT, evCount);
+  logt("PIN tersimpan %d | master %s | jam valid %s", pinCount, masterHash[0] ? "ada" : "belum ada", clockValid() ? "ya" : "belum");
+  logt("Pintu %s | kunci %s | total reset saat solenoid ON: %u", digitalRead(DOOR_PIN) == DOOR_CLOSED_LEVEL ? "tertutup" : "terbuka",
+       doorUnlocked ? "TERBUKA" : "terkunci", (unsigned)prefs.getUChar("unlrst", 0));
+}
+
+void handleSerialCommand(char c) {
+  if (c == 't' || c == 'T') testSolenoid();
+  else if (c == 's' || c == 'S') printStatus();
+  else if (c == 'h' || c == 'H' || c == '?') logt("Perintah: T = tes solenoid 1,5 detik | S = status | H = bantuan");
+}
+#endif
+
+// ===============================
 // SETUP & LOOP
 // ===============================
 void setup() {
+  pinMode(SOLENOID_PIN, OUTPUT);
+  digitalWrite(SOLENOID_PIN, LOW);   // terkunci sedini mungkin saat boot
   Serial.begin(115200);
 
   pinMode(TRIG_PIN, OUTPUT);
@@ -463,11 +542,24 @@ void setup() {
   digitalWrite(SOLENOID_PIN, LOW);    // selalu terkunci saat boot
 
   prefs.begin("parcelbox", false);
+  logt("==== BOOT ====  penyebab: %s", resetReasonText(esp_reset_reason()));
+  if (prefs.getUChar("unl", 0) == 1) {
+    prefs.putUChar("unl", 0);
+    uint8_t n = prefs.getUChar("unlrst", 0) + 1;
+    prefs.putUChar("unlrst", n);
+    logt("!!! BOOT INI TERJADI SAAT SOLENOID MASIH MENYALA (kejadian ke-%u).", (unsigned)n);
+    logt("!!! ESP32 mati/reset ketika solenoid menyala: hampir pasti catu daya jatuh atau ada lonjakan dari solenoid/relay.");
+    logt("!!! Perbaikan: catu solenoid terpisah, dioda flyback paralel solenoid, adaptor USB 5V 2A. Lihat firmware/README.md.");
+  }
   loadAll();
 
   BASE = String(MQTT_PREFIX) + "/" + BOX_ID;
   clientId = String("parcelbox-") + BOX_ID;   // tetap, agar sesi persisten bekerja
 
+  WiFi.onEvent([](arduino_event_id_t event, arduino_event_info_t info) {
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) logt("WiFi terputus (kode alasan %d)", (int)info.wifi_sta_disconnected.reason);
+    else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) logt("WiFi dapat IP");
+  });
   WiFi.mode(WIFI_STA);
   WiFi.setTxPower(WIFI_POWER_11dBm);          // mencegah lonjakan arus yang membuat chip hang
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -488,13 +580,19 @@ void setup() {
   Serial.println(WiFi.status() == WL_CONNECTED ? "\nWiFi terhubung: " + WiFi.localIP().toString()
                                                : "\nWiFi belum tersambung, lanjut mode offline");
 
-  Serial.println("SISTEM SIAP. PIN penghuni: 6 digit lalu #. PIN master: * + 8 digit lalu #. C=hapus semua, D=hapus satu.");
+  logt("SISTEM SIAP. PIN penghuni: 6 digit lalu #. PIN master: * + 8 digit lalu #. C=hapus semua, D=hapus satu.");
+#if ENABLE_SERIAL_DIAG
+  logt("Diagnosa serial aktif: ketik T (tes solenoid), S (status), H (bantuan) lalu Enter.");
+#endif
   beepPattern(100, 0, 1);
 }
 
 void loop() {
   unsigned long now = millis();
   updateBuzzer();
+#if ENABLE_SERIAL_DIAG
+  while (Serial.available()) handleSerialCommand((char)Serial.read());
+#endif
 
   // Koneksi: WiFi dan MQTT dicoba ulang tanpa memblokir
   if (WiFi.status() != WL_CONNECTED) {
@@ -503,11 +601,12 @@ void loop() {
     mqtt.loop();
     if (!mqtt.connected() && now - lastMqttTry > 5000) {
       lastMqttTry = now;
-      if (!connectMqtt()) Serial.printf("MQTT gagal (kode %d)\n", (int)mqtt.lastError());
+      if (!connectMqtt()) logt("MQTT gagal (kode %d) ke %s:%d", (int)mqtt.lastError(), MQTT_HOST, MQTT_PORT);
     }
     // Coba kirim ulang antrean bila ada event yang tertinggal
     static unsigned long lastFlush = 0;
-    if (mqtt.connected() && evCount > 0 && now - lastFlush > 5000) { lastFlush = now; flushQueue(); }
+    // Tidak mengirim saat solenoid menyala: pengiriman bisa menahan program beberapa detik.
+    if (mqtt.connected() && evCount > 0 && !doorUnlocked && now - lastFlush > 2000) { lastFlush = now; flushQueue(); }
   }
 
   // Buang PIN kedaluwarsa tiap menit
@@ -521,15 +620,31 @@ void loop() {
   char key = keypad.getKey();
   if (key && !doorUnlocked) handleKey(key);
 
+  // Segarkan "now": unlockDoor() (dipanggil dari keypad di atas) mencatat unlockStart = millis() yang
+  // lebih baru daripada "now" di awal putaran. Tanpa ini now - unlockStart menjadi negatif (overflow
+  // unsigned), batas waktu dianggap lewat, dan solenoid langsung dikunci lagi dalam ~1 ms.
+  now = millis();
+
   // Sensor pintu dan kunci otomatis
   int doorState = digitalRead(DOOR_PIN);
+  static int prevDoor = -1;
+  if (doorState != prevDoor) {
+    prevDoor = doorState;
+    logt("Sensor pintu: %s", doorState == DOOR_CLOSED_LEVEL ? "TERTUTUP" : "TERBUKA");
+  }
   if (doorUnlocked) {
+    static unsigned long lastBeat = 0;
+    if (now - lastBeat >= 1000) {                     // detak: celah waktu di log = program sempat macet
+      lastBeat = now;
+      logt("solenoid ON %lu ms | pintu %s | heap %u", now - unlockStart,
+           doorState == DOOR_CLOSED_LEVEL ? "tertutup" : "terbuka", (unsigned)ESP.getFreeHeap());
+    }
     if (doorState != DOOR_CLOSED_LEVEL) { doorWasOpened = true; waitingToLock = false; }
     if (doorWasOpened && doorState == DOOR_CLOSED_LEVEL) {
       if (!waitingToLock) { waitingToLock = true; doorClosedTime = now; }
-      else if (now - doorClosedTime >= LOCK_DELAY_AFTER_CLOSE) lockDoor();
+      else if (now - doorClosedTime >= LOCK_DELAY_AFTER_CLOSE) lockDoor("pintu sudah ditutup");
     } else if (!waitingToLock && now - unlockStart >= MAX_UNLOCK_TIME) {
-      lockDoor();
+      lockDoor("batas waktu buka habis");
     }
   }
 
