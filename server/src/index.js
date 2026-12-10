@@ -6,6 +6,9 @@ import { uploadsDir } from './store/memoryStore.js';
 import { metaRouter } from './routes/meta.js';
 import { packagesRouter } from './routes/packages.js';
 import { pinsRouter } from './routes/pins.js';
+import { usersRouter } from './routes/users.js';
+import { photosRouter } from './routes/photos.js';
+import { roomsRouter } from './routes/rooms.js';
 import { mqtt } from './mqtt/client.js';
 import { handleBoxMessage } from './mqtt/handlers.js';
 
@@ -16,9 +19,22 @@ app.disable('x-powered-by');
 app.use(cors({ origin: config.webOrigin }));
 app.use(express.json({ limit: '10kb' }));
 
+// Halaman info singkat: server ini hanya API, tampilan web ada di Vite (http://localhost:5173).
+app.get('/', (_req, res) => {
+  res.json({
+    name: 'Smart Parcel Box API',
+    mode: store.mode,
+    health: '/api/health',
+    web: config.webOrigin,
+  });
+});
+
 app.use('/api', metaRouter);
 app.use('/api/packages', packagesRouter);
 app.use('/api', pinsRouter);
+app.use('/api', usersRouter);
+app.use('/api', photosRouter);
+app.use('/api', roomsRouter);
 
 // Foto demo disajikan dari disk hanya di mode demo.
 if (!config.useFirebase) app.use('/uploads', express.static(uploadsDir));

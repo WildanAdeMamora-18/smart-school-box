@@ -47,3 +47,37 @@ export const perResidentLimiter = rateLimit({
   keyGenerator: (req) => `resident:${String(req.body?.residentId ?? 'none').slice(0, 128)}`,
   message: tooMany('Penerima ini sudah menerima banyak paket dalam satu jam terakhir.'),
 });
+
+// Pendaftaran penghuni baru: per IP.
+export const registerLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  message: tooMany('Terlalu banyak percobaan pendaftaran. Coba lagi nanti.'),
+});
+
+// Perubahan data penghuni oleh admin.
+export const adminUserLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 60 * 1000,
+  limit: 120,
+  keyGenerator: (req) => `adminuser:${req.user.uid}`,
+  message: tooMany('Terlalu banyak perubahan. Coba lagi nanti.'),
+});
+
+// Perubahan durasi PIN oleh admin.
+export const pinSettingsLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  keyGenerator: (req) => `pinsettings:${req.user.uid}`,
+  message: tooMany('Terlalu banyak perubahan pengaturan. Coba lagi nanti.'),
+});
+
+// Pengambilan gambar (satu layar riwayat bisa memuat banyak foto sekaligus).
+export const photoLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: 300,
+  message: tooMany('Terlalu banyak permintaan foto. Coba lagi sebentar.'),
+});

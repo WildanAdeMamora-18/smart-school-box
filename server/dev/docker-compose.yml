@@ -1,0 +1,17 @@
+# Broker MQTT di Docker. Jalankan manual: npm run broker:up  |  hentikan: npm run broker:down
+name: parcelbox
+
+services:
+  broker:
+    image: eclipse-mosquitto:2
+    container_name: parcelbox-broker
+    # "no" = tidak aktif otomatis saat Docker Desktop dibuka atau komputer menyala.
+    restart: "no"
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - broker-data:/mosquitto/data
+
+volumes:
+  broker-data:

@@ -5,6 +5,7 @@ import { Camera, Check, ImagePlus, X } from "lucide-vue-next";
 import { createPackage, getMeta, getResidents } from "../../utils/api";
 import { compressImage } from "../../utils/image";
 import { addHistory } from "../../utils/history";
+import LiveClock from "../../components/LiveClock.vue";
 
 const route = useRoute();
 const COURIER_KEY = "parcel:lastCourier";
@@ -18,7 +19,6 @@ const boxId = ref(route.params.boxId || "");
 const form = reactive({
   residentId: "",
   courier: localStorage.getItem(COURIER_KEY) || "",
-  trackingNumber: "",
 });
 
 const photo = ref(null);
@@ -29,7 +29,7 @@ const error = ref("");
 const done = ref(null);
 
 const canSubmit = computed(
-  () => form.residentId && form.courier && !submitting.value && !photoBusy.value,
+  () => form.residentId && form.courier && photo.value && !submitting.value && !photoBusy.value,
 );
 
 async function load() {
@@ -86,8 +86,7 @@ async function submit() {
     body.append("residentId", form.residentId);
     body.append("courier", form.courier);
     body.append("boxId", boxId.value);
-    if (form.trackingNumber.trim()) body.append("trackingNumber", form.trackingNumber.trim());
-    if (photo.value) body.append("photo", photo.value, "photo.jpg");
+    body.append("photo", photo.value, "photo.jpg");
 
     const result = await createPackage(body);
     addHistory(result);
@@ -103,7 +102,6 @@ async function submit() {
 function reset() {
   done.value = null;
   form.residentId = "";
-  form.trackingNumber = "";
   error.value = "";
   clearPhoto();
 }
@@ -127,14 +125,10 @@ function reset() {
         <dt class="text-muted">Ekspedisi</dt>
         <dd class="font-medium">{{ done.courier }}</dd>
       </div>
-      <div v-if="done.trackingNumber" class="flex justify-between gap-4 px-4 py-3">
-        <dt class="text-muted">Resi</dt>
-        <dd class="font-medium">{{ done.trackingNumber }}</dd>
-      </div>
       <div class="flex justify-between gap-4 px-4 py-3">
         <dt class="text-muted">Waktu</dt>
         <dd class="font-medium">
-          {{ new Date(done.createdAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) }}
+          {{ new Date(done.createdAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "medium", hour12: false }) }}
         </dd>
       </div>
     </dl>
@@ -159,6 +153,8 @@ function reset() {
       <h1 class="text-2xl font-semibold tracking-tight">Input paket</h1>
       <p v-if="boxId" class="mt-1 text-sm text-muted">Kotak {{ boxId }}</p>
     </div>
+
+    <LiveClock />
 
     <div>
       <label class="label" for="resident">Penerima</label>
@@ -190,24 +186,8 @@ function reset() {
     </div>
 
     <div>
-      <label class="label" for="tracking">
-        Nomor resi <span class="font-normal text-muted">(opsional)</span>
-      </label>
-      <input
-        id="tracking"
-        v-model="form.trackingNumber"
-        class="field"
-        type="text"
-        inputmode="text"
-        autocomplete="off"
-        maxlength="40"
-        placeholder="Contoh: JP1234567890"
-      />
-    </div>
-
-    <div>
       <span class="label">
-        Foto paket <span class="font-normal text-muted">(opsional)</span>
+        Foto paket <span class="font-normal text-danger">(wajib)</span>
       </span>
 
       <div v-if="photoPreview" class="relative overflow-hidden rounded-2xl border border-line">

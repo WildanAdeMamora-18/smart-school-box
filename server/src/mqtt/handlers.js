@@ -53,6 +53,9 @@ async function onEvent(boxId, data) {
     case 'open_user':
       return onUserOpen(boxId, userId, at);
     case 'open_master':
+      await store.addBoxActivity({ boxId, type: 'opened_admin', actorLabel: 'Admin', at });
+      // Penghuni diberi tahu; admin sudah menerima peringatan khusus di bawah.
+      await broadcastOpened(boxId, 'Admin', null, { includeAdmins: false });
       return notifyAdmins('PIN master digunakan', `Kotak ${boxId} dibuka dengan PIN master.`);
     case 'package_in':
       return onPackageIn(boxId);
@@ -63,15 +66,29 @@ async function onEvent(boxId, data) {
 async function onUserOpen(boxId, userId, at) {
   if (!userId) return;
   const opener = await store.getResident(userId);
-  const label = opener?.label ?? 'penghuni';
+  const label = opener?.label ?? 'Penghuni';
+
+  // Riwayat terbuka untuk semua penghuni aktif (transparansi): hanya nama pembuka, tanpa PIN/ID.
+  await store.addBoxActivity({ boxId, type: 'opened', actorLabel: label, at });
 
   await store.markPickedForUser(userId, at, boxId);
 
-  // Penghuni lain yang masih punya paket di dalam diberi tahu siapa yang membuka kotak.
-  const owners = await store.pendingOwners(boxId, userId);
+  await broadcastOpened(boxId, label, userId);
+}
+
+// Semua penghuni aktif (dan admin) diberi tahu siapa yang membuka kotak, kecuali pembukanya sendiri.
+async function broadcastOpened(boxId, label, exceptId, { includeAdmins = true } = {}) {
+  const [residents, admins] = await Promise.all([
+    store.listActiveResidents(),
+    includeAdmins ? store.listAdmins() : [],
+  ]);
+  const recipients = new Map();
+  for (const user of [...residents, ...admins]) {
+    if (user.id !== exceptId) recipients.set(user.id, user);
+  }
   await Promise.all(
-    owners.map((owner) =>
-      store.notify(owner, { title: 'Kotak paket dibuka', body: `Kotak dibuka oleh ${label}.`, data: { boxId } }),
+    [...recipients.values()].map((user) =>
+      store.notify(user, { title: 'Kotak paket dibuka', body: `${label} telah membuka kotak paket.`, data: { boxId } }),
     ),
   );
 }

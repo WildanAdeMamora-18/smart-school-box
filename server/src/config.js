@@ -15,7 +15,7 @@ if (!pinSecret) {
   console.warn('[config] PIN_HMAC_SECRET kosong — memakai rahasia demo (tidak aman).');
 }
 
-// URL placeholder (mis. "xxxx.s1.eu.hivemq.cloud") dianggap belum dikonfigurasi.
+// URL placeholder (mis. "mqtts://xxxx.example.com") dianggap belum dikonfigurasi.
 const mqttUrl = process.env.MQTT_URL;
 const mqttConfigured = Boolean(mqttUrl) && !/xxxx/i.test(mqttUrl);
 
@@ -25,12 +25,14 @@ export const config = {
   webOrigin: process.env.WEB_ORIGIN || 'http://localhost:5173',
   // Isi sesuai jumlah proxy di depan server (mis. 1 di Render/Railway)
   trustProxy: process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) : false,
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || 'smart-parcel-box-c8ef0.firebasestorage.app',
   // Mode Firebase aktif otomatis kalau service account tersedia; selain itu mode demo (memori).
   useFirebase,
   pinSecret,
-  pinTtlMs: 30 * 60 * 1000,
+  // Durasi PIN penghuni dapat diatur admin (menit). Nilai bawaan dipakai bila belum pernah diatur.
+  pinTtl: { defaultMinutes: 30, minMinutes: 5, maxMinutes: 1440 },
   masterPinLength: 8,
+  // Kapasitas kamar (orang): maksimal 3. Kamar yang dibuat otomatis saat pendaftaran berkapasitas 2.
+  roomCapacity: { min: 1, max: 3, autoDefault: 2 },
   mqtt: {
     url: mqttConfigured ? mqttUrl : null,
     username: process.env.MQTT_USER || undefined,
@@ -44,3 +46,6 @@ export const COURIERS = [
   'JNE', 'J&T', 'SiCepat', 'AnterAja', 'Shopee Express', 'Ninja Xpress',
   'Pos Indonesia', 'Lion Parcel', 'Gojek/Grab', 'Lainnya',
 ];
+
+export const isValidTtl = (value) =>
+  Number.isInteger(value) && value >= config.pinTtl.minMinutes && value <= config.pinTtl.maxMinutes;

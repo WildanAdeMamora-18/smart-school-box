@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { config } from '../config.js';
+import { config, isValidTtl } from '../config.js';
 import { HttpError } from '../errors.js';
 import { store } from '../store/index.js';
 import { mqtt } from '../mqtt/client.js';
@@ -11,8 +11,13 @@ export const hashPin = (pin) =>
 const randomDigits = (length) =>
   String(crypto.randomInt(0, 10 ** length)).padStart(length, '0');
 
-// Penghuni meminta PIN: 6 digit, berlaku 30 menit, sekali pakai, satu PIN aktif per penghuni.
+// Penghuni meminta PIN: 6 digit, durasi sesuai pengaturan admin (bawaan 30 menit), sekali pakai, satu PIN aktif per penghuni.
 export async function redeemPin(userId, boxId) {
+  // Durasi dibaca saat PIN dibuat; PIN yang sudah terbit tidak terpengaruh perubahan pengaturan.
+  const saved = (await store.getPinSettings()).ttlMinutes;
+  const ttlMinutes = isValidTtl(saved) ? saved : config.pinTtl.defaultMinutes;
+  const ttlMs = ttlMinutes * 60 * 1000;
+
   const active = new Set((await store.listActivePins(boxId)).map((p) => p.hash));
 
   let pin;
@@ -24,19 +29,19 @@ export async function redeemPin(userId, boxId) {
 
   const revoked = await store.revokeUserPins(userId, boxId);
   const now = Date.now();
-  const expiresAt = now + config.pinTtlMs;
-  await store.savePin({ hash, userId, type: 'user', boxId, expiresAt });
+  const expiresAt = now + ttlMs;
+  await store.savePin({ hash, userId, type: 'user', boxId, expiresAt, ttlMinutes });
 
   for (const old of revoked) mqtt.publish(boxId, 'pin/revoke', { hash: old });
   mqtt.publish(boxId, 'pin/add', {
     hash,
     userId,
     expiresAt,
-    ttlSec: config.pinTtlMs / 1000, // untuk kotak yang belum punya jam valid
+    ttlSec: ttlMinutes * 60, // untuk kotak yang belum punya jam valid
     serverTime: now,
   });
 
-  return { pin, expiresAt };
+  return { pin, expiresAt, expiresInSec: ttlMinutes * 60 };
 }
 
 // Admin mengatur PIN master (8 digit, tanpa kadaluarsa). Kosongkan `pin` untuk dibuat acak.

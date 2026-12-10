@@ -1,6 +1,6 @@
 # Protokol MQTT kotak ↔ server
 
-Semua pesan JSON, QoS 1. Topik: `<MQTT_PREFIX>/<boxId>/<suffix>` (contoh: `kelompok7/parcelbox/box1/pin/add`).
+Semua pesan JSON, QoS 1. Topik: `<MQTT_PREFIX>/<boxId>/<suffix>` (contoh: `parcelbox/box1/pin/add`).
 Hash PIN: `HMAC-SHA256(PIN_HMAC_SECRET, pin)` dalam hex huruf kecil (64 karakter). Rahasia yang sama dipasang di firmware.
 
 Kotak sebaiknya memakai `clean session = false` dengan clientId tetap agar pesan QoS 1 yang terlewat saat offline tetap diterima.
@@ -35,3 +35,10 @@ Kotak sebaiknya memakai `clean session = false` dengan clientId tetap agar pesan
 
 ## Simulator dan broker lokal
 `npm run dev:broker` (broker tanpa akun), `npm run dev:box` (simulator kotak).
+
+## Durasi PIN (dapat diatur admin, hingga 24 jam)
+`ttlSec` di `pin/add` kini bervariasi, 300–86400 detik, tidak lagi tetap 1800. Firmware **tidak boleh** mengasumsikan 30 menit.
+- Validasi `expiresAt` tetap dilakukan di kotak (epoch ms dari server). Kotak yang offline tetap menerima PIN yang belum kedaluwarsa dan menolak yang sudah lewat.
+- Karena PIN bisa hidup sampai 24 jam, **simpan daftar PIN di flash** agar tidak hilang saat reboot atau mati listrik. Setelah reboot tanpa jam valid, aturan tetap: tolak PIN penghuni (hanya PIN master berlaku) sampai jam valid kembali. Modul RTC (mis. DS3231) sangat membantu untuk kasus ini.
+- Pencabutan (PIN baru, penghuni dinonaktifkan) tetap lewat `pin/revoke` dan `sync`. Saat tersambung kembali, `sync` mengganti seluruh daftar.
+- Lockout setelah PIN salah menjadi lebih penting karena jendela serangan lebih panjang.

@@ -8,9 +8,11 @@ klien Flutter hanya membaca sesuai `firestore.rules`.
 |---|---|---|
 | `name` | string | nama lengkap |
 | `label` | string | label tampil di dropdown kurir (mis. "Kamar 12" / inisial) |
-| `room` | string | nomor kamar |
+| `room` | string | nomor kamar ternormalisasi (`07`, `12`, `12A`); lihat `rooms` |
 | `role` | string | `resident` \| `admin` |
-| `active` | bool | penghuni aktif |
+| `status` | string | `pending` (baru daftar) | `active` | `inactive` (ditolak/nonaktif). Akun tanpa status `active` ditolak |
+| `email` | string | dari akun Firebase Auth |
+| `createdAt` / `updatedAt` | timestamp | |
 | `fcmTokens` | array<string> | token notifikasi (boleh diperbarui klien) |
 
 ## `packages/{id}`
@@ -18,8 +20,8 @@ klien Flutter hanya membaca sesuai `firestore.rules`.
 |---|---|---|
 | `residentId` | string | uid penerima |
 | `courier` | string | ekspedisi (wajib) |
-| `trackingNumber` | string? | resi (opsional) |
-| `photoPath` | string? | path di Storage; URL diberikan server |
+| `trackingNumber` | string? | tidak lagi diisi (selalu null); dipertahankan agar skema lama kompatibel |
+| `photoPath` | string? | ID aset di Cloudinary (bukan URL); URL sementara diberikan server lewat `GET /api/packages/{id}/photo` |
 | `status` | string | `waiting` (input kurir, belum terdeteksi sensor) \| `stored` (di dalam kotak) \| `picked` |
 | `source` | string | `courier` \| `sensor` (tanpa data kurir) |
 | `boxId` | string | |
@@ -49,3 +51,23 @@ PIN asli tidak pernah disimpan.
 - `pins`: `hash`, `userId` (null untuk master), `type`, `boxId`, `expiresAt` (epoch ms atau null), `active` (bool), `usedAt?`, `revokedAt?`, `createdAt`.
 - `accessLogs/{eventId}`: id dokumen = `eventId` dari kotak (menjamin tidak ada log ganda); `at` dan `syncedAt` bertipe timestamp.
 - `packages`: `status` bergerak `waiting` → `stored` (sensor mendeteksi paket masuk) → `picked`. Paket yang masuk tanpa input kurir dibuat server dengan `source: "sensor"` dan `residentId: null`. Paket `waiting` hanya dicocokkan dengan sensor dalam 2 jam.
+- `users`: dibuat oleh server lewat `POST /api/users/register`. Admin pertama dibuat **manual** di konsol dengan `role: "admin"` dan `status: "active"`. Profil penghuni yang dibuat manual juga wajib berstatus `active`. Daftar `pending` untuk admin: query `status == "pending"` diurutkan `createdAt` (memakai indeks di `firestore.indexes.json`).
+
+## `rooms/{number}`  (id dokumen = nomor kamar ternormalisasi; hanya admin yang membaca, server yang menulis)
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `number` | string | `07`, `12`, `12A` (1–3 angka + satu huruf opsional) |
+| `capacity` | number | 1–3 orang |
+| `occupants` | number | jumlah penghuni `pending` + `active`; dijaga server dalam transaksi |
+| `active` | bool | `false` = tidak muncul di pilihan pendaftaran |
+| `autoCreated` | bool | `true` bila dibuat otomatis saat pendaftaran (mode longgar, kapasitas 2); kamar buatan admin `false` |
+| `createdAt`, `updatedAt` | timestamp | |
+
+Penghuni tidak membaca koleksi ini; mereka memakai `GET /api/rooms`.
+
+## `boxActivity/{id}` (riwayat pembukaan kotak, terbuka untuk penghuni aktif)
+`boxId`, `type` (`opened` = dibuka penghuni, `opened_admin` = dibuka admin dengan PIN master), `actorLabel` (mis. "Yoga A. · Kamar 01"; "Admin" untuk PIN master), `at` (timestamp). Sengaja tanpa `userId`, PIN, hash, atau data sensor. Percobaan PIN gagal tidak dicatat di sini.
+
+## `settings/pin` (hanya server yang menulis; klien tidak membaca langsung)
+`ttlMinutes` (durasi PIN penghuni, 5–1440; bawaan 30 bila dokumen belum ada), `previousTtlMinutes`, `updatedBy` (uid admin), `updatedAt`. Klien membaca nilainya lewat `GET /api/pin-settings`, bukan Firestore.
+Dokumen `pins` kini juga menyimpan `ttlMinutes` yang berlaku saat PIN dibuat (untuk audit).
