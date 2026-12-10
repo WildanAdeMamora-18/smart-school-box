@@ -68,6 +68,7 @@ usersRouter.patch('/admin/users/:uid', requireAdmin, adminUserLimiter, async (re
     if (patch.status === 'inactive') {
       const revoked = await store.revokeUserPins(uid, config.boxId);
       revoked.forEach((hash) => mqtt.publish(config.boxId, 'pin/revoke', { hash }));
+      await store.revokePinStatus(uid);
     }
 
     const message = STATUS_MESSAGES[`${result.previousStatus}>${result.profile.status}`];

@@ -58,6 +58,13 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Status PIN terakhir penghuni (aktif/terpakai/dicabut + waktu), TANPA angka PIN atau hash.
+    // Hanya pemiliknya yang boleh membaca; ditulis server.
+    match /pinStatus/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
     // PIN dan hash-nya tidak pernah boleh diakses klien.
     match /pins/{pinId} {
       allow read, write: if false;

@@ -16,6 +16,7 @@ Header: `Authorization: Bearer <Firebase ID token>` (mode demo: `demo:<id penghu
 | Endpoint | Fungsi |
 |---|---|
 | `POST /pins/redeem` | buat PIN 6 digit, durasi sesuai pengaturan admin (bawaan 30 menit, 5–1440 menit), sekali pakai → `{pin, expiresAt, expiresInSec}`. Maks 6 kali per jam. PIN lama penghuni otomatis dicabut |
+| `GET /pins/status` | status PIN terakhir penghuni, **tanpa angka PIN** → `{status, issuedAt, expiresAt, usedAt}`. `status`: `none` (belum pernah meminta) \| `active` \| `used` (sudah dipakai di kotak) \| `expired` (dihitung dari `expiresAt`) \| `revoked` (dicabut: PIN baru atau akun dinonaktifkan). Waktu dalam epoch ms. Aplikasi sebaiknya membaca dokumen `pinStatus/{uid}` lewat snapshot Firestore (real-time) dan memakai endpoint ini sebagai cadangan |
 | `GET /pin-settings` | durasi PIN yang berlaku saat ini dan batasnya → `{ttlMinutes, minMinutes: 5, maxMinutes: 1440}`. Penghuni aktif atau admin. Slider di aplikasi sebaiknya mengikuti `minMinutes`/`maxMinutes` dari sini |
 
 | `GET /packages/{id}/photo` | URL foto sementara (15 menit) → `{url, expiresInSec}`; `url` bisa **relatif terhadap origin server** (skema + host + port, TANPA `/api`; contoh `/api/photos/<id>?exp=..&sig=..`), jadi gabungkan `http://host:3000` + `url`. Tautan sudah memuat tanda tangan di query, tidak perlu header Authorization. Hanya penerima paket atau admin; selain itu 404 |

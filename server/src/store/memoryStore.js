@@ -28,6 +28,7 @@ const WAITING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 let pinSettings = { ttlMinutes: 30, previousTtlMinutes: null, updatedBy: null, updatedAt: null };
 const rooms = new Map(); // nomor -> {number, capacity, occupants, active, autoCreated}
+const pinStatuses = new Map(); // userId -> {status, issuedAt, expiresAt, usedAt} (epoch ms)
 const packages = [];
 const pins = [];
 const logs = new Map();
@@ -145,6 +146,16 @@ export const memoryStore = {
     return { ...room };
   },
 
+  // Hanya untuk tes otomatis: salinan keadaan internal.
+  snapshotForTests() {
+    return {
+      users: users.map((u) => ({ ...u })),
+      packages: packages.map((p) => ({ ...p })),
+      pins: pins.map((p) => ({ ...p })),
+      rooms: [...rooms.values()].map((r) => ({ ...r })),
+    };
+  },
+
   async listAdmins() {
     return users.filter((u) => u.role === 'admin' && u.status !== 'inactive');
   },
@@ -253,6 +264,29 @@ export const memoryStore = {
       pin.usedAt = Date.now();
     }
     return { ...pin };
+  },
+
+  // Status PIN penghuni (tanpa angka PIN): active | used | revoked. Kedaluwarsa dihitung dari expiresAt.
+  async setPinStatus(userId, fields) {
+    pinStatuses.set(userId, { ...(pinStatuses.get(userId) ?? {}), ...fields });
+  },
+
+  async getPinStatus(userId) {
+    const s = pinStatuses.get(userId);
+    return s ? { ...s } : null;
+  },
+
+  // Hanya PIN yang sedang aktif dan sama dengan yang dipakai di kotak yang menjadi "used".
+  async markPinStatusUsed(userId, expiresAt, at) {
+    const s = pinStatuses.get(userId);
+    if (!s || s.status !== 'active' || s.expiresAt !== expiresAt) return false;
+    Object.assign(s, { status: 'used', usedAt: at });
+    return true;
+  },
+
+  async revokePinStatus(userId) {
+    const s = pinStatuses.get(userId);
+    if (s?.status === 'active') s.status = 'revoked';
   },
 
   async addAccessLog(log) {

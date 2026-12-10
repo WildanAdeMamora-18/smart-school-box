@@ -130,3 +130,13 @@ Keputusan: nama pembuka kotak terlihat oleh semua penghuni, tanpa data lain (PIN
 - Nama: minta **nama asli sesuai yang tertera di paket**; nama dari akun Google hanya saran dan jangan diisikan bila tampak seperti nama akun (ada angka/@). Server menolak nama berisi angka atau `@`.
 - Admin: baca koleksi `rooms` lewat snapshot Firestore (hanya admin); tulis lewat `POST /admin/rooms`, `POST /admin/rooms/range`, `PATCH /admin/rooms/{number}`. Kapasitas 1–3. Jangan membuat kamar lewat klien.
 - Paket sekamar: saat salah satu penghuni membuka kotak, paket `stored` milik teman sekamarnya ikut menjadi `picked` (`pickedBy` = pembuka). Notifikasi paket baru tetap hanya ke penghuni yang dipilih kurir.
+
+## Status PIN (`pinStatus`) dan konfirmasi PIN terpakai
+Gantikan pencocokan label di `boxActivity` dengan dokumen `pinStatus/{uid}` (lihat `firestore-schema.md`):
+- Pasang snapshot pada `pinStatus/{uid}` milik sendiri. Statusnya: `active`, `used`, `revoked`; `expired` dihitung sendiri (`active` dan `expiresAt` sudah lewat).
+- Layar PIN: saat berubah ke `used`, tampilkan "PIN berhasil dipakai, kotak dibuka <usedAt>". Bila `active` lewat `expiresAt` tanpa dipakai, tampilkan "PIN kedaluwarsa".
+- Beranda: kartu "PIN aktif sampai HH.mm" bila `active` dan belum lewat. Karena status ada di server, tampilan ini tetap benar setelah aplikasi ditutup atau login di perangkat lain. **Angka PIN tidak ada di dokumen ini.**
+- Offline: snapshot Firestore dilayani dari cache; gunakan `metadata.isFromCache` untuk menandai data yang mungkin belum terbaru.
+- Cadangan: `GET /api/pins/status` (lihat `api.md`).
+- Notifikasi baru: pembuka kotak menerima FCM "PIN berhasil dipakai" (sebelumnya hanya orang lain yang diberi tahu). Kontrak `data` berisi `boxId`.
+- "Lihat PIN lagi" boleh ditahan di memori proses selama PIN `active` (tidak ke disk, tidak ke Firestore); hilang saat `used`, kedaluwarsa, atau aplikasi ditutup.

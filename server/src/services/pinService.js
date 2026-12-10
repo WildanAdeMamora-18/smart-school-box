@@ -41,7 +41,19 @@ export async function redeemPin(userId, boxId) {
     serverTime: now,
   });
 
+  // Status untuk aplikasi (tanpa angka PIN). Kegagalan menulis status tidak boleh membatalkan PIN.
+  await store
+    .setPinStatus(userId, { status: 'active', issuedAt: now, expiresAt, usedAt: null })
+    .catch((err) => console.error('Gagal menulis status PIN:', err.message));
+
   return { pin, expiresAt, expiresInSec: ttlMinutes * 60 };
+}
+
+// Status PIN yang dilihat penghuni: "expired" dihitung dari expiresAt, bukan disimpan.
+export function effectiveStatus(record, now = Date.now()) {
+  if (!record) return { status: 'none' };
+  const status = record.status === 'active' && record.expiresAt <= now ? 'expired' : record.status;
+  return { status, issuedAt: record.issuedAt ?? null, expiresAt: record.expiresAt ?? null, usedAt: record.usedAt ?? null };
 }
 
 // Admin mengatur PIN master (8 digit, tanpa kadaluarsa). Kosongkan `pin` untuk dibuat acak.

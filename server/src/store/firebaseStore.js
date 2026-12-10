@@ -397,6 +397,46 @@ export const firebaseStore = {
     await db.collection('boxActivity').add({ boxId, type, actorLabel, at: Timestamp.fromMillis(at) });
   },
 
+  // Status PIN penghuni (tanpa angka PIN) di pinStatus/{uid}: dibaca pemiliknya lewat aturan Firestore.
+  async setPinStatus(userId, fields) {
+    init();
+    const toTs = (v) => (typeof v === 'number' ? Timestamp.fromMillis(v) : null);
+    const data = { updatedAt: FieldValue.serverTimestamp() };
+    if (fields.status !== undefined) data.status = fields.status;
+    for (const key of ['issuedAt', 'expiresAt', 'usedAt']) if (key in fields) data[key] = toTs(fields[key]);
+    await db.collection('pinStatus').doc(userId).set(data, { merge: true });
+  },
+
+  async getPinStatus(userId) {
+    init();
+    const doc = await db.collection('pinStatus').doc(userId).get();
+    if (!doc.exists) return null;
+    const ms = (key) => doc.get(key)?.toMillis() ?? null;
+    return { status: doc.get('status'), issuedAt: ms('issuedAt'), expiresAt: ms('expiresAt'), usedAt: ms('usedAt') };
+  },
+
+  async markPinStatusUsed(userId, expiresAt, at) {
+    init();
+    const ref = db.collection('pinStatus').doc(userId);
+    return db.runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      if (!doc.exists || doc.get('status') !== 'active' || doc.get('expiresAt')?.toMillis() !== expiresAt) return false;
+      tx.update(ref, { status: 'used', usedAt: Timestamp.fromMillis(at), updatedAt: FieldValue.serverTimestamp() });
+      return true;
+    });
+  },
+
+  async revokePinStatus(userId) {
+    init();
+    const ref = db.collection('pinStatus').doc(userId);
+    await db.runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      if (doc.exists && doc.get('status') === 'active') {
+        tx.update(ref, { status: 'revoked', updatedAt: FieldValue.serverTimestamp() });
+      }
+    });
+  },
+
   async setBoxStatus(boxId, online) {
     init();
     await db.collection('boxes').doc(boxId).set(

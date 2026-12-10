@@ -4,7 +4,7 @@ import { HttpError } from '../errors.js';
 import { requireAdmin, requireResident, requireUser } from '../middleware/auth.js';
 import { adminPinLimiter, pinSettingsLimiter, readLimiter, redeemLimiter } from '../middleware/rateLimit.js';
 import { store } from '../store/index.js';
-import { redeemPin, setMasterPin } from '../services/pinService.js';
+import { effectiveStatus, redeemPin, setMasterPin } from '../services/pinService.js';
 
 export const pinsRouter = Router();
 
@@ -12,6 +12,16 @@ export const pinsRouter = Router();
 pinsRouter.post('/pins/redeem', requireResident, redeemLimiter, async (req, res, next) => {
   try {
     res.status(201).json(await redeemPin(req.user.uid, config.boxId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Status PIN terakhir penghuni (tanpa angka PIN): none | active | used | expired | revoked.
+// Aplikasi juga bisa membaca dokumen pinStatus/{uid} langsung (real-time).
+pinsRouter.get('/pins/status', requireResident, readLimiter, async (req, res, next) => {
+  try {
+    res.json(effectiveStatus(await store.getPinStatus(req.user.uid)));
   } catch (err) {
     next(err);
   }

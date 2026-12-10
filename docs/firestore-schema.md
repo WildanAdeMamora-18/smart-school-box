@@ -65,6 +65,18 @@ PIN asli tidak pernah disimpan.
 
 Penghuni tidak membaca koleksi ini; mereka memakai `GET /api/rooms`.
 
+## `pinStatus/{uid}`  (hanya pemilik yang membaca, server yang menulis)
+Status PIN terakhir penghuni. **Tidak pernah memuat angka PIN atau hash.**
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `status` | string | `active` (baru diminta) \| `used` (kotak membukanya dengan PIN ini) \| `revoked` (dicabut: PIN baru menggantikan atau akun dinonaktifkan) |
+| `issuedAt` | timestamp | saat PIN diminta |
+| `expiresAt` | timestamp | batas berlaku; **kedaluwarsa dihitung klien**: `status == active` dan `expiresAt < sekarang` berarti kedaluwarsa (tidak ada pekerjaan terjadwal di server) |
+| `usedAt` | timestamp? | saat kotak melapor PIN ini dipakai (`null` bila belum) |
+| `updatedAt` | timestamp | |
+
+Diperbarui server: saat `POST /pins/redeem` (`active`), saat event `open_user` dari kotak bila PIN yang dipakai sama dengan PIN aktif (`used`), dan saat penghuni dinonaktifkan (`revoked`). PIN lama yang sudah dicabut tidak mengubah status PIN yang lebih baru.
+
 ## `boxActivity/{id}` (riwayat pembukaan kotak, terbuka untuk penghuni aktif)
 `boxId`, `type` (`opened` = dibuka penghuni, `opened_admin` = dibuka admin dengan PIN master), `actorLabel` (mis. "Yoga A. · Kamar 01"; "Admin" untuk PIN master), `at` (timestamp). Sengaja tanpa `userId`, PIN, hash, atau data sensor. Percobaan PIN gagal tidak dicatat di sini.
 

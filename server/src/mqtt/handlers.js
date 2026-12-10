@@ -35,6 +35,10 @@ async function onEvent(boxId, data) {
   if (data.type === 'open_user' && pinHash) {
     const pin = await store.markPinUsed(pinHash, boxId);
     userId = pin?.userId ?? null;
+    // Hanya PIN penghuni yang sedang aktif yang menjadi "terpakai" di pinStatus (kotak boleh melapor terlambat).
+    if (pin?.type === 'user' && userId) {
+      await store.markPinStatusUsed(userId, pin.expiresAt, at).catch((err) => console.error('Status PIN:', err.message));
+    }
   }
 
   const created = await store.addAccessLog({
@@ -74,6 +78,13 @@ async function onUserOpen(boxId, userId, at) {
   await store.markPickedForUser(userId, at, boxId);
 
   await broadcastOpened(boxId, label, userId);
+
+  // Pembuka sendiri tidak menerima siaran di atas; beri konfirmasi bahwa PIN-nya sudah dipakai.
+  if (opener) {
+    await store
+      .notify(opener, { title: 'PIN berhasil dipakai', body: 'Kotak paket dibuka. PIN Anda sudah tidak berlaku.', data: { boxId } })
+      .catch((err) => console.error('Notifikasi gagal:', err.message));
+  }
 }
 
 // Semua penghuni aktif (dan admin) diberi tahu siapa yang membuka kotak, kecuali pembukanya sendiri.
