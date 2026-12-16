@@ -33,6 +33,9 @@ export const config = {
   masterPinLength: 8,
   // Kapasitas kamar (orang): maksimal 3. Kamar yang dibuat otomatis saat pendaftaran berkapasitas 2.
   roomCapacity: { min: 1, max: 3, autoDefault: 2 },
+  // Kotak dianggap KOSONG bila jarak ultrasonik setelah pintu ditutup >= nilai ini (cm); sama dengan
+  // JARAK_PAKET_CM di firmware. Event door_closed hanya dipasangkan dengan pembukaan sampai batas waktu ini.
+  box: { emptyMinCm: Number(process.env.BOX_EMPTY_CM) || 20, openWindowMs: 15 * 60 * 1000 },
   mqtt: {
     url: mqttConfigured ? mqttUrl : null,
     username: process.env.MQTT_USER || undefined,

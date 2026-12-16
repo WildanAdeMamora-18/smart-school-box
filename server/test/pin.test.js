@@ -94,6 +94,8 @@ test('paket teman sekamar ikut diambil, paket kamar lain tidak', async () => {
 
   const { pin } = await redeemPin('rb', BOX);
   await handleBoxMessage(BOX, 'event', evt('open_user', { pinHash: hashPin(pin) }));
+  assert.equal(store.snapshotForTests().packages.find((p) => p.id === forA.id).status, 'stored', 'PIN saja belum cukup');
+  await handleBoxMessage(BOX, 'event', evt('door_closed', { distanceAfter: 45 })); // pintu ditutup, kotak kosong
 
   const { packages } = store.snapshotForTests();
   const a = packages.find((p) => p.id === forA.id);

@@ -22,6 +22,7 @@ Kotak sebaiknya memakai `clean session = false` dengan clientId tetap agar pesan
 | `event` | `{eventId, type, at, pinHash?, distanceBefore?, distanceAfter?}` |
 
 `type`: `open_user` (sertakan `pinHash`), `open_master`, `failed`, `door_closed`, `package_in`.
+- `door_closed`: kirim **segera setelah sensor magnet menunjukkan pintu tertutup** (jangan menunggu penguncian), sertakan `distanceAfter` (jarak ultrasonik saat itu; hilangkan bila tidak ada gema). Server memasangkannya dengan pembukaan terakhir (maksimal 15 menit) dan memutuskan paket `picked` bila `distanceAfter` >= 20 cm atau tidak ada.
 - `eventId`: string unik 8–64 karakter `[A-Za-z0-9_-]`. Server menolak duplikat, jadi aman dikirim ulang dari antrean offline.
 - `at`: epoch ms, atau `null` bila jam belum valid (server memakai waktu terima).
 - Pemilik PIN ditentukan server dari `pinHash`, bukan dari klaim kotak.

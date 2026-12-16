@@ -437,6 +437,32 @@ export const firebaseStore = {
     });
   },
 
+  // Pembukaan terakhir per kotak, disimpan di boxState/{boxId} (koleksi khusus server, tidak terbaca klien).
+  async setLastOpen(boxId, open) {
+    init();
+    await db.collection('boxState').doc(boxId).set({ lastOpen: open }, { merge: true });
+  },
+  async getLastOpen(boxId) {
+    init();
+    const doc = await db.collection('boxState').doc(boxId).get();
+    return doc.exists ? doc.get('lastOpen') ?? null : null;
+  },
+  async clearLastOpen(boxId) {
+    init();
+    await db.collection('boxState').doc(boxId).set({ lastOpen: null }, { merge: true });
+  },
+  // Paket tanpa penerima (tercatat sensor saja) ikut diambil saat kotak kosong setelah pintu ditutup.
+  async markUnassignedPicked(boxId, userId, at) {
+    init();
+    const snap = await db.collection('packages')
+      .where('residentId', '==', null).where('boxId', '==', boxId).where('status', '==', 'stored').get();
+    if (snap.empty) return 0;
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.update(d.ref, { status: 'picked', pickedAt: Timestamp.fromMillis(at), pickedBy: userId }));
+    await batch.commit();
+    return snap.size;
+  },
+
   async setBoxStatus(boxId, online) {
     init();
     await db.collection('boxes').doc(boxId).set(
@@ -448,7 +474,30 @@ export const firebaseStore = {
   async notify(target, { title, body, data }) {
     init();
     const tokens = target.fcmTokens ?? [];
-    if (!tokens.length) return;
-    await messaging.sendEachForMulticast({ tokens, notification: { title, body }, data });
+    if (!tokens.length) {
+      console.warn(`[fcm] "${title}" tidak dikirim ke ${target.label}: belum punya token notifikasi`);
+      return;
+    }
+    // Prioritas tinggi: tanpa ini Android (mode Doze) bisa menahan pesan sampai beberapa menit.
+    // Nilai data FCM harus string.
+    const strData = Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [k, String(v)]));
+    const res = await messaging.sendEachForMulticast({
+      tokens,
+      notification: { title, body },
+      data: strData,
+      android: { priority: 'high', ttl: 60 * 60 * 1000 },
+    });
+    // Token yang sudah tidak valid (aplikasi dihapus / instal ulang) dibuang agar tidak menumpuk.
+    const dead = [];
+    res.responses.forEach((r, i) => {
+      if (r.success) return;
+      const code = r.error?.code ?? '';
+      if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') dead.push(tokens[i]);
+      else console.warn(`[fcm] gagal ke ${target.label}: ${code || r.error?.message}`);
+    });
+    if (dead.length && target.id) {
+      await db.collection('users').doc(target.id).update({ fcmTokens: FieldValue.arrayRemove(...dead) }).catch(() => {});
+    }
+    console.log(`[fcm] "${title}" -> ${target.label}: ${res.successCount}/${tokens.length} terkirim${dead.length ? `, ${dead.length} token mati dibuang` : ''}`);
   },
 };

@@ -73,9 +73,16 @@ Hapus token saat logout (`arrayRemove`). Pesan yang dikirim server:
 |---|---|---|
 | Paket baru masuk | kurir menginput paket untuk Anda | `packageId` |
 | Paket sudah di kotak | sensor mendeteksi paketnya masuk | `packageId` |
-| Kotak paket dibuka | siapa pun membuka kotak (dikirim ke semua penghuni aktif dan admin, kecuali pembukanya); isi menyebut nama pembuka | `boxId` |
+| Kotak paket dibuka | siapa pun membuka kotak, termasuk dengan PIN master (isi "Admin telah membuka kotak paket."); dikirim ke semua penghuni aktif dan admin, kecuali pembukanya | `boxId` |
+| PIN berhasil dipakai | hanya ke pembuka (penghuni), saat PIN benar dipakai di keypad | `boxId` |
+| Pintu kotak tertutup | **sensor magnet pintu** melaporkan pintu dibuka lalu ditutup; dikirim ke pembuka (admin bila dibuka dengan PIN master). Isi menyebut apakah paket ditandai diambil, masih ada paket, atau kotak kosong | `boxId`, `packagesPicked` |
+| Paket masuk tanpa data | sensor mendeteksi paket masuk tanpa input kurir; dikirim ke **semua penghuni aktif dan admin** | `boxId`, `packageId` |
 
-Admin juga menerima "PIN master digunakan" dan "Paket masuk tanpa data".
+Admin juga menerima "PIN master digunakan".
+
+**Kapan paket menjadi `picked`:** bukan saat PIN dipakai, melainkan saat pintu ditutup (sensor magnet) **dan** sensor ultrasonik menunjukkan kotak kosong (`distanceAfter` >= 20 cm). Bila masih ada benda di dalam, paket tetap `stored`. Paket tanpa penerima (tercatat sensor) ikut `picked` pada saat yang sama. Aplikasi cukup membaca `status` paket.
+
+Pesan dikirim dengan prioritas tinggi dan TTL 1 jam; token yang ditolak FCM dibuang server dari `fcmTokens`.
 
 ## 6. Saran layar
 1. Beranda: paket di dalam kotak + tombol besar "Minta PIN".

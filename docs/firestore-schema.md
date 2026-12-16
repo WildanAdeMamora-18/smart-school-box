@@ -50,7 +50,7 @@ PIN asli tidak pernah disimpan.
 ## Catatan implementasi (fase 4)
 - `pins`: `hash`, `userId` (null untuk master), `type`, `boxId`, `expiresAt` (epoch ms atau null), `active` (bool), `usedAt?`, `revokedAt?`, `createdAt`.
 - `accessLogs/{eventId}`: id dokumen = `eventId` dari kotak (menjamin tidak ada log ganda); `at` dan `syncedAt` bertipe timestamp.
-- `packages`: `status` bergerak `waiting` → `stored` (sensor mendeteksi paket masuk) → `picked`. Paket yang masuk tanpa input kurir dibuat server dengan `source: "sensor"` dan `residentId: null`. Paket `waiting` hanya dicocokkan dengan sensor dalam 2 jam.
+- `packages`: `status` bergerak `waiting` → `stored` (sensor mendeteksi paket masuk) → `picked`. Paket yang masuk tanpa input kurir dibuat server dengan `source: "sensor"` dan `residentId: null`. Paket `waiting` hanya dicocokkan dengan sensor dalam 2 jam. `picked` diberikan saat event `door_closed` (sensor magnet) tiba dan jarak ultrasonik menunjukkan kotak kosong, bukan saat PIN dipakai; paket sensor tanpa penerima ikut `picked` pada saat itu. Koleksi `boxState/{boxId}` (pembukaan terakhir) hanya dipakai server dan tidak terbaca klien.
 - `users`: dibuat oleh server lewat `POST /api/users/register`. Admin pertama dibuat **manual** di konsol dengan `role: "admin"` dan `status: "active"`. Profil penghuni yang dibuat manual juga wajib berstatus `active`. Daftar `pending` untuk admin: query `status == "pending"` diurutkan `createdAt` (memakai indeks di `firestore.indexes.json`).
 
 ## `rooms/{number}`  (id dokumen = nomor kamar ternormalisasi; hanya admin yang membaca, server yang menulis)

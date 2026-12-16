@@ -1,5 +1,6 @@
 import { store } from '../store/index.js';
 import { publishSync } from '../services/pinService.js';
+import { config } from '../config.js';
 
 const EVENT_TYPES = ['open_user', 'open_master', 'failed', 'door_closed', 'package_in'];
 const EVENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -57,10 +58,13 @@ async function onEvent(boxId, data) {
     case 'open_user':
       return onUserOpen(boxId, userId, at);
     case 'open_master':
+      await store.setLastOpen(boxId, { userId: null, label: 'Admin', type: 'master', at });
       await store.addBoxActivity({ boxId, type: 'opened_admin', actorLabel: 'Admin', at });
-      // Penghuni diberi tahu; admin sudah menerima peringatan khusus di bawah.
+      // Semua penghuni aktif diberi tahu; admin menerima peringatan khusus di bawah.
       await broadcastOpened(boxId, 'Admin', null, { includeAdmins: false });
       return notifyAdmins('PIN master digunakan', `Kotak ${boxId} dibuka dengan PIN master.`);
+    case 'door_closed':
+      return onDoorClosed(boxId, data, at);
     case 'package_in':
       return onPackageIn(boxId);
     default:
@@ -75,15 +79,51 @@ async function onUserOpen(boxId, userId, at) {
   // Riwayat terbuka untuk semua penghuni aktif (transparansi): hanya nama pembuka, tanpa PIN/ID.
   await store.addBoxActivity({ boxId, type: 'opened', actorLabel: label, at });
 
-  await store.markPickedForUser(userId, at, boxId);
+  // Paket baru ditandai "diambil" saat pintu ditutup dan kotak terbukti kosong (lihat onDoorClosed),
+  // bukan saat PIN dipakai: PIN benar belum berarti pintunya benar-benar dibuka atau paketnya diambil.
+  await store.setLastOpen(boxId, { userId, label, type: 'user', at });
 
   await broadcastOpened(boxId, label, userId);
 
   // Pembuka sendiri tidak menerima siaran di atas; beri konfirmasi bahwa PIN-nya sudah dipakai.
   if (opener) {
-    await store
-      .notify(opener, { title: 'PIN berhasil dipakai', body: 'Kotak paket dibuka. PIN Anda sudah tidak berlaku.', data: { boxId } })
-      .catch((err) => console.error('Notifikasi gagal:', err.message));
+    await safeNotify(opener, { title: 'PIN berhasil dipakai', body: 'Kotak paket dibuka. PIN Anda sudah tidak berlaku.', data: { boxId } });
+  }
+}
+
+// Sensor magnet pintu melaporkan pintu sudah dibuka lalu ditutup lagi. Ultrasonik (distanceAfter) menentukan
+// apakah kotak kosong: hanya bila kosong paket ditandai "diambil".
+async function onDoorClosed(boxId, data, at) {
+  const last = await store.getLastOpen(boxId);
+  const age = last ? at - last.at : null;
+  if (!last || age < -60_000 || age > config.box.openWindowMs) {
+    console.log(`[box ${boxId}] door_closed tanpa pembukaan yang cocok, diabaikan`);
+    return;
+  }
+  await store.clearLastOpen(boxId); // satu pembukaan hanya diproses sekali
+
+  const after = num(data.distanceAfter);
+  const hasPackage = after !== null && after > 2 && after < config.box.emptyMinCm;
+
+  let picked = 0;
+  if (!hasPackage) {
+    if (last.userId) picked += await store.markPickedForUser(last.userId, at, boxId);
+    picked += await store.markUnassignedPicked(boxId, last.userId ?? 'admin', at);
+  }
+
+  const body = hasPackage
+    ? 'Pintu kotak sudah tertutup. Masih ada paket di dalam kotak.'
+    : picked > 0
+      ? 'Pintu kotak sudah tertutup. Paket sudah ditandai diambil.'
+      : 'Pintu kotak sudah tertutup. Kotak kosong.';
+  const message = { title: 'Pintu kotak tertutup', body, data: { boxId, packagesPicked: picked } };
+
+  if (last.userId) {
+    const opener = await store.getResident(last.userId);
+    if (opener) await safeNotify(opener, message);
+  } else {
+    const admins = await store.listAdmins();
+    await Promise.all(admins.map((admin) => safeNotify(admin, message)));
   }
 }
 
@@ -99,7 +139,7 @@ async function broadcastOpened(boxId, label, exceptId, { includeAdmins = true } 
   }
   await Promise.all(
     [...recipients.values()].map((user) =>
-      store.notify(user, { title: 'Kotak paket dibuka', body: `${label} telah membuka kotak paket.`, data: { boxId } }),
+      safeNotify(user, { title: 'Kotak paket dibuka', body: `${label} telah membuka kotak paket.`, data: { boxId } }),
     ),
   );
 }
@@ -109,15 +149,30 @@ async function onPackageIn(boxId) {
   if (matched) {
     const owner = await store.getResident(pkg.residentId);
     if (owner) {
-      await store.notify(owner, { title: 'Paket sudah di kotak', body: 'Paket Anda sudah masuk ke kotak.', data: { packageId: pkg.id } });
+      await safeNotify(owner, { title: 'Paket sudah di kotak', body: 'Paket Anda sudah masuk ke kotak.', data: { packageId: pkg.id } });
     }
     return;
   }
-  // Paket masuk tanpa input kurir: penerimanya tidak diketahui, jadi admin yang diberi tahu.
-  await notifyAdmins('Paket masuk tanpa data', `Ada paket masuk ke kotak ${boxId} tanpa input kurir.`);
+  // Paket masuk tanpa input kurir: penerimanya tidak diketahui, jadi semua penghuni aktif dan admin diberi tahu.
+  const [residents, admins] = await Promise.all([store.listActiveResidents(), store.listAdmins()]);
+  const message = {
+    title: 'Paket masuk tanpa data',
+    body: 'Ada paket masuk ke kotak tanpa input kurir. Cek kotak jika Anda sedang menunggu paket.',
+    data: { boxId, packageId: pkg.id },
+  };
+  await Promise.all([...residents, ...admins].map((user) => safeNotify(user, message)));
 }
 
 async function notifyAdmins(title, body) {
   const admins = await store.listAdmins();
-  await Promise.all(admins.map((admin) => store.notify(admin, { title, body })));
+  await Promise.all(admins.map((admin) => safeNotify(admin, { title, body })));
+}
+
+// Satu penerima yang gagal tidak boleh menggagalkan penerima lain maupun pemrosesan event.
+async function safeNotify(user, message) {
+  try {
+    await store.notify(user, message);
+  } catch (err) {
+    console.error(`[notif] gagal ke ${user.label ?? user.id}:`, err.message);
+  }
 }

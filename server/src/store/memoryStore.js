@@ -33,6 +33,7 @@ const packages = [];
 const pins = [];
 const logs = new Map();
 const boxes = new Map();
+const lastOpens = new Map();
 
 const isLive = (pin, now = Date.now()) => pin.active && (pin.expiresAt === null || pin.expiresAt > now);
 const publicUser = ({ id, name, room, label, role, status }) => ({ id, name, room, label, role, status });
@@ -307,6 +308,29 @@ export const memoryStore = {
 
   async addBoxActivity({ boxId, type, actorLabel, at }) {
     console.log(`[aktivitas] ${actorLabel} → ${type} (${boxId}, ${new Date(at).toISOString()})`);
+  },
+
+  // Pembukaan terakhir per kotak; dipasangkan dengan event door_closed berikutnya.
+  async setLastOpen(boxId, open) {
+    lastOpens.set(boxId, { ...open });
+  },
+  async getLastOpen(boxId) {
+    const v = lastOpens.get(boxId);
+    return v ? { ...v } : null;
+  },
+  async clearLastOpen(boxId) {
+    lastOpens.delete(boxId);
+  },
+  // Paket tanpa penerima (tercatat sensor saja) ikut diambil saat kotak kosong setelah pintu ditutup.
+  async markUnassignedPicked(boxId, userId, at) {
+    let count = 0;
+    for (const p of packages) {
+      if (p.boxId === boxId && p.residentId === null && p.status === 'stored') {
+        Object.assign(p, { status: 'picked', pickedAt: new Date(at).toISOString(), pickedBy: userId });
+        count += 1;
+      }
+    }
+    return count;
   },
 
   async setBoxStatus(boxId, online) {
