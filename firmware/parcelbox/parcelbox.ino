@@ -35,6 +35,12 @@
 #include <esp_task_wdt.h>
 #endif
 
+#if ENABLE_WATCHDOG
+#define FEED_WDT() esp_task_wdt_reset()
+#else
+#define FEED_WDT() do {} while (0)
+#endif
+
 // Batas mutlak solenoid menyala. Dipotong oleh timer perangkat keras yang TIDAK bergantung pada loop(),
 // jadi walau program macet, koil tidak dibiarkan menyala (panas) dan pintu tidak terbuka terus.
 const unsigned long HARD_CAP_MS = 12000;
@@ -135,6 +141,13 @@ unsigned long beepUntil = 0, beepNext = 0;
 uint16_t beepOnMs = 0, beepOffMs = 0;
 uint8_t beepLeft = 0;
 bool beepIsOn = false;
+unsigned long buzzerOnSince = 0, beepWindowStart = 0, lastBuzzerCheck = 0, lastBuzzerWarn = 0;
+uint16_t beepCallCount = 0;
+
+// Penjaga keypad: banjir tombol (>12 tombol/detik) = tombol tersangkut, kabel kendur, atau pin mengambang.
+unsigned long keyWindowStart = 0, keyIgnoreUntil = 0, lastFloodWarn = 0;
+uint16_t keyWindowCount = 0;
+unsigned long keyTotal = 0, floodTotal = 0;
 
 unsigned long lastWifiTry = 0, lastMqttTry = 0, lastPurge = 0;
 
@@ -177,6 +190,12 @@ const char* resetReasonText(esp_reset_reason_t r) {
 // BUZZER (tidak memakai delay)
 // ===============================
 void beepPattern(uint16_t onMs, uint16_t offMs, uint8_t count) {
+  // Deteksi pemanggil berlebihan: biasanya input keypad yang membanjir (tombol tersangkut / kabel kendur).
+  if (sejak(beepWindowStart) > 2000) { beepWindowStart = millis(); beepCallCount = 0; }
+  if (++beepCallCount == 12) {
+    logt("PERINGATAN BUZZER: dipanggil 12 kali dalam 2 detik (tiap tombol/peristiwa membunyikannya). "
+         "Periksa keypad: tombol tersangkut atau kabel menyentuh (ketik K di Serial Monitor).");
+  }
   beepOnMs = onMs; beepOffMs = offMs; beepLeft = count;
   beepIsOn = false; beepNext = 0;
 }
@@ -188,12 +207,26 @@ void updateBuzzer() {
       digitalWrite(BUZZER_PIN, HIGH);
       beepIsOn = false;
       beepNext = now + beepOffMs;
+    } else if ((long)(now - buzzerOnSince) > 2000) {   // pengaman: tidak ada pola bunyi yang selama ini
+      digitalWrite(BUZZER_PIN, HIGH);
+      beepIsOn = false; beepLeft = 0;
+      logt("BUZZER dimatikan paksa: menyala lebih dari 2 detik (pola tidak wajar).");
     }
   } else if (beepLeft > 0 && (long)(now - beepNext) >= 0) {
     digitalWrite(BUZZER_PIN, LOW);
     beepIsOn = true;
+    buzzerOnSince = now;
     beepUntil = now + beepOnMs;
     beepLeft--;
+  } else if (beepLeft == 0 && (long)(now - lastBuzzerCheck) >= 2000) {
+    // Buzzer seharusnya mati. Tegaskan HIGH lalu baca balik levelnya (pin OUTPUT bisa dibaca di ESP32).
+    lastBuzzerCheck = now;
+    digitalWrite(BUZZER_PIN, HIGH);
+    if (digitalRead(BUZZER_PIN) == LOW && (long)(now - lastBuzzerWarn) >= 5000) {
+      lastBuzzerWarn = now;
+      logt("MASALAH HARDWARE BUZZER: GPIO%d diperintah HIGH (mati) tetapi terbaca LOW. Pin tertarik ke GND: "
+           "korsleting, kabel salah, atau modul menahan pin. Cabut kabel sinyal buzzer lalu ketik B.", BUZZER_PIN);
+    }
   }
 }
 
@@ -474,6 +507,21 @@ void submitInput() {
 }
 
 void handleKey(char key) {
+  keyTotal++;
+  // Penjaga banjir tombol: lebih dari 12 tombol dalam 1 detik tidak mungkin ditekan manusia.
+  if (sejak(keyWindowStart) > 1000) { keyWindowStart = millis(); keyWindowCount = 0; }
+  if (++keyWindowCount > 12) {
+    floodTotal++;
+    keyIgnoreUntil = millis() + 2000;
+    if (sejak(lastFloodWarn) > 5000) {
+      lastFloodWarn = millis();
+      logt("BANJIR TOMBOL: >12 tombol/detik (tombol terakhir '%c'). Kemungkinan tombol tersangkut, kabel keypad kendur/menyentuh, "
+           "atau pin mengambang. Input diabaikan 2 detik. Ketik K untuk uji keypad.", key);
+    }
+    return;
+  }
+  if (millis() < keyIgnoreUntil) return;
+  if (key < '0' || key > '9') logt("Tombol '%c'", key);
   lastKeyAt = millis();
   if (millis() < lockoutUntil) { beepPattern(60, 0, 1); return; }
 
@@ -571,12 +619,115 @@ void printStatus() {
   logt("PIN tersimpan %d | master %s | jam valid %s", pinCount, masterHash[0] ? "ada" : "belum ada", clockValid() ? "ya" : "belum");
   logt("Pintu %s | kunci %s | total reset saat solenoid ON: %u", digitalRead(DOOR_PIN) == DOOR_CLOSED_LEVEL ? "tertutup" : "terbuka",
        doorUnlocked ? "TERBUKA" : "terkunci", (unsigned)prefs.getUChar("unlrst", 0));
+  logt("Buzzer: GPIO%d terbaca %s (normal HIGH saat diam), pola %s | Keypad: %lu tombol diterima, %lu kali banjir",
+       BUZZER_PIN, digitalRead(BUZZER_PIN) ? "HIGH" : "LOW", beepIsOn ? "SEDANG BUNYI" : "diam", keyTotal, floodTotal);
+}
+
+// Cek keypad TANPA pustaka Keypad (membaca pin langsung). Mengikuti cara pustaka memindai:
+// kolom di-LOW-kan satu per satu (OUTPUT), baris dibaca dengan pull-up. Saat tidak ada tombol ditekan,
+// semua baris harus HIGH. Mengembalikan jumlah temuan masalah.
+static void keypadPinsIdle() {
+  for (int r = 0; r < ROWS; r++) pinMode(rowPins[r], INPUT_PULLUP);
+  for (int c = 0; c < COLS; c++) pinMode(colPins[c], INPUT);
+}
+
+int keypadIdleCheck() {
+  int faults = 0;
+  keypadPinsIdle();
+  delay(5);
+  for (int r = 0; r < ROWS; r++) {
+    if (digitalRead(rowPins[r]) == LOW) {
+      logt("KEYPAD MASALAH: baris %d (GPIO%d) terbaca LOW saat idle. Kabel korslet ke GND, tombol tersangkut, atau pin salah.", r, rowPins[r]);
+      faults++;
+    }
+  }
+  for (int c = 0; c < COLS; c++) {                      // kolom diberi pull-up sementara
+    pinMode(colPins[c], INPUT_PULLUP);
+    delay(2);
+    if (digitalRead(colPins[c]) == LOW) {
+      logt("KEYPAD MASALAH: kolom %d (GPIO%d) terbaca LOW walau diberi pull-up. Korslet ke GND atau tersambung ke pin lain.", c, colPins[c]);
+      faults++;
+    }
+    pinMode(colPins[c], INPUT);
+  }
+  for (int c = 0; c < COLS; c++) {                      // tombol tersangkut / korslet antar-kabel
+    pinMode(colPins[c], OUTPUT);
+    digitalWrite(colPins[c], LOW);
+    delayMicroseconds(200);
+    for (int r = 0; r < ROWS; r++) {
+      if (digitalRead(rowPins[r]) == LOW) {
+        logt("KEYPAD MASALAH: baris %d (GPIO%d) tersambung ke kolom %d (GPIO%d) tanpa ditekan = tombol '%c' tersangkut atau kabel menyentuh.",
+             r, rowPins[r], c, colPins[c], keys[r][c]);
+        faults++;
+      }
+    }
+    pinMode(colPins[c], INPUT);
+  }
+  keypadPinsIdle();
+  return faults;
+}
+
+// Uji interaktif 25 detik: tekan semua 16 tombol; yang belum terdeteksi dilaporkan di akhir.
+void keypadLiveTest() {
+  logt("UJI KEYPAD 25 detik: tekan semua 16 tombol satu per satu. Hasil mentah langsung tampil.");
+  bool seen[ROWS][COLS] = {};
+  bool down[ROWS][COLS] = {};
+  unsigned long t0 = millis();
+  while (sejak(t0) < 25000) {
+    FEED_WDT();
+    keypadPinsIdle();
+    for (int c = 0; c < COLS; c++) {
+      pinMode(colPins[c], OUTPUT);
+      digitalWrite(colPins[c], LOW);
+      delayMicroseconds(200);
+      for (int r = 0; r < ROWS; r++) {
+        bool pressed = digitalRead(rowPins[r]) == LOW;
+        if (pressed && !down[r][c]) {
+          logt("  tombol '%c' terdeteksi (baris %d GPIO%d, kolom %d GPIO%d)", keys[r][c], r, rowPins[r], c, colPins[c]);
+          seen[r][c] = true;
+        }
+        down[r][c] = pressed;
+      }
+      pinMode(colPins[c], INPUT);
+    }
+    delay(5);
+  }
+  keypadPinsIdle();
+  int missing = 0;
+  for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++) if (!seen[r][c]) {
+    logt("  BELUM TERDETEKSI: '%c' (baris %d GPIO%d, kolom %d GPIO%d)", keys[r][c], r, rowPins[r], c, colPins[c]);
+    missing++;
+  }
+  if (missing == 0) logt("UJI KEYPAD: semua 16 tombol terdeteksi. Keypad dan kabelnya sehat.");
+  else if (missing == ROWS * COLS) logt("UJI KEYPAD: TIDAK ADA tombol terdeteksi. Cek konektor/kabel pita keypad, urutan pin, dan GND.");
+  else logt("UJI KEYPAD: %d tombol tidak terdeteksi. Jika satu baris/kolom penuh yang hilang, kabel baris/kolom itu putus atau longgar.", missing);
+}
+
+// Uji buzzer: HIGH (harus SENYAP) 1 detik, LOW (harus BUNYI) 300 ms, lalu HIGH lagi, dengan pembacaan balik level pin.
+void buzzerTest() {
+  logt("UJI BUZZER: ikuti petunjuk, dengarkan buzzer.");
+  digitalWrite(BUZZER_PIN, HIGH);
+  delay(50);
+  logt("  1) GPIO%d = HIGH (diperintah MATI), terbaca %s. Buzzer harus SENYAP (1 detik).", BUZZER_PIN, digitalRead(BUZZER_PIN) ? "HIGH" : "LOW");
+  delay(1000);
+  logt("  2) Buzzer tetap bunyi pada langkah 1 = modul AKTIF-HIGH (ubah logika) atau kaki sinyal tersambung ke 3V3/5V atau transistor rusak.");
+  digitalWrite(BUZZER_PIN, LOW);
+  delay(30);
+  logt("  3) GPIO%d = LOW (diperintah BUNYI 300 ms), terbaca %s. Buzzer harus BUNYI.", BUZZER_PIN, digitalRead(BUZZER_PIN) ? "HIGH" : "LOW");
+  delay(300);
+  digitalWrite(BUZZER_PIN, HIGH);
+  delay(30);
+  logt("  4) GPIO%d kembali HIGH, terbaca %s. Tidak bunyi pada langkah 3 = kabel/daya buzzer putus atau modul rusak.", BUZZER_PIN, digitalRead(BUZZER_PIN) ? "HIGH" : "LOW");
+  if (digitalRead(BUZZER_PIN) == LOW) logt("  !! Pin tertahan LOW walau diperintah HIGH: korslet ke GND di jalur buzzer.");
 }
 
 void handleSerialCommand(char c) {
   if (c == 't' || c == 'T') testSolenoid();
   else if (c == 's' || c == 'S') printStatus();
-  else if (c == 'h' || c == 'H' || c == '?') logt("Perintah: T = tes solenoid 1,5 detik | S = status | H = bantuan");
+  else if (c == 'k' || c == 'K') { int f = keypadIdleCheck(); logt("Cek idle keypad: %s", f ? "ADA MASALAH (lihat di atas)" : "OK"); keypadLiveTest(); }
+  else if (c == 'b' || c == 'B') buzzerTest();
+  else if (c == 'h' || c == 'H' || c == '?')
+    logt("Perintah: T = tes solenoid | K = uji keypad (idle + 25 dtk tekan tombol) | B = uji buzzer | S = status | H = bantuan");
 }
 #endif
 
@@ -586,6 +737,8 @@ void handleSerialCommand(char c) {
 void setup() {
   pinMode(SOLENOID_PIN, OUTPUT);
   digitalWrite(SOLENOID_PIN, LOW);   // terkunci sedini mungkin saat boot
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, HIGH);    // buzzer (aktif-LOW) mati sedini mungkin
   Serial.begin(115200);
 
   pinMode(TRIG_PIN, OUTPUT);
@@ -607,6 +760,13 @@ void setup() {
     logt("!!! Perbaikan: catu solenoid terpisah, dioda flyback paralel solenoid, adaptor USB 5V 2A. Lihat firmware/README.md.");
   }
   loadAll();
+#if ENABLE_SERIAL_DIAG
+  {
+    int kf = keypadIdleCheck();
+    logt("Cek keypad saat boot: %s", kf ? "ADA MASALAH (lihat pesan KEYPAD MASALAH di atas)" : "OK (tidak ada tombol tersangkut/korslet)");
+    logt("Cek buzzer saat boot: GPIO%d terbaca %s (harus HIGH)", BUZZER_PIN, digitalRead(BUZZER_PIN) ? "HIGH" : "LOW");
+  }
+#endif
 
   esp_timer_create_args_t cutArgs = {};
   cutArgs.callback = hardCutCallback;
@@ -642,7 +802,7 @@ void setup() {
 
   logt("SISTEM SIAP. PIN penghuni: 6 digit lalu #. PIN master: * + 8 digit lalu #. C=hapus semua, D=hapus satu.");
 #if ENABLE_SERIAL_DIAG
-  logt("Diagnosa serial aktif: ketik T (tes solenoid), S (status), H (bantuan) lalu Enter.");
+  logt("Diagnosa serial aktif: ketik T (solenoid), K (keypad), B (buzzer), S (status), H (bantuan) lalu Enter.");
 #endif
   beepPattern(100, 0, 1);
 

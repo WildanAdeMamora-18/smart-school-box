@@ -79,3 +79,10 @@ Semua log memakai cap waktu `[detik.milidetik]`. Perintah (ketik huruf lalu Ente
 - `door_closed` dikirim begitu sensor magnet menunjukkan pintu dibuka lalu ditutup dan stabil 1,5 detik (`DOOR_CLOSE_SETTLE_MS`), bukan saat solenoid terkunci. Jarak ultrasonik saat itu (`distanceAfter`) dipakai server untuk menentukan kotak kosong atau masih berisi, jadi `JARAK_PAKET_CM` harus sama dengan `BOX_EMPTY_CM` di `server/.env` (bawaan 20).
 - Bila PIN dipakai tetapi pintu tidak pernah dibuka, tidak ada `door_closed` dan paket tidak ditandai diambil.
 - Setelah `door_closed`, status sensor paket diselaraskan dengan isi kotak agar paket yang masih di dalam tidak dilaporkan lagi sebagai `package_in`. `PACKAGE_CONFIRM_READS` = 2 mencegah satu bacaan sesaat memicu notifikasi.
+
+## Diagnosa keypad dan buzzer (Serial Monitor 115200)
+- **Otomatis saat boot:** `Cek keypad saat boot` memeriksa baris/kolom yang terbaca LOW saat idle (korslet ke GND, tombol tersangkut, kabel saling menyentuh) dan menyebut GPIO serta tombol yang dicurigai. `Cek buzzer saat boot` membaca level GPIO25 (harus HIGH saat diam).
+- **`K`** = uji keypad: cek idle, lalu 25 detik untuk menekan semua 16 tombol. Tiap tombol tampil beserta baris/kolom/GPIO-nya, dan di akhir tombol yang belum terdeteksi dilaporkan. Satu baris/kolom penuh yang hilang berarti kabel itu putus atau longgar.
+- **`B`** = uji buzzer: HIGH (harus senyap), LOW 300 ms (harus bunyi), dengan pembacaan balik level pin. Hasilnya membedakan modul aktif-HIGH, kabel sinyal ke 3V3/5V, korslet ke GND, dan modul mati.
+- **`S`** menampilkan level GPIO buzzer, apakah sedang bunyi, dan jumlah tombol diterima serta kejadian banjir tombol.
+- **Pengaman otomatis:** buzzer yang menyala lebih dari 2 detik dimatikan paksa dan dilaporkan; level pin dibaca balik tiap 2 detik saat diam (peringatan `MASALAH HARDWARE BUZZER` bila terbaca LOW); lebih dari 12 tombol/detik dianggap banjir dan diabaikan 2 detik (`BANJIR TOMBOL`).
