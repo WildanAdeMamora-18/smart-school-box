@@ -29,8 +29,17 @@ export const mqtt = {
     // Sesi persisten + QoS 1: event dari kotak yang terkirim saat server mati tetap diterima.
     client = mqttLib.connect(url, { username, password, clientId, clean: false, reconnectPeriod: 3000 });
 
+    // Sambung-putus berulang dalam waktu singkat hampir selalu berarti ada server lain dengan ID klien sama.
+    const connects = [];
     client.on('connect', () => {
       console.log(`[mqtt] tersambung ke ${url}`);
+      const now = Date.now();
+      connects.push(now);
+      while (connects.length && now - connects[0] > 30_000) connects.shift();
+      if (connects.length >= 4) {
+        console.warn('[mqtt] PERINGATAN: sering terputus dan tersambung ulang. Kemungkinan ada server lain yang berjalan (ID klien sama). Pastikan hanya satu `npm run dev` yang aktif.');
+        connects.length = 0;
+      }
       client.subscribe([`${prefix}/+/event`, `${prefix}/+/status`], { qos: 1 });
     });
     client.on('error', (err) => console.error('[mqtt] galat:', err.message));

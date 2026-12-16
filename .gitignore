@@ -34,3 +34,6 @@ serviceAccountKey.json
 
 # Foto demo server
 server/uploads
+
+# Firmware: konfigurasi berisi rahasia WiFi/MQTT/HMAC
+firmware/**/config.h

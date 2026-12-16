@@ -15,7 +15,7 @@ di web; penghuni mengambil paket dengan PIN sekali pakai yang diperoleh lewat ap
 ## Menjalankan web
 
 ```bash
-cp .env.example .env   # isi konfigurasi web Firebase
+cp .env.example .env   # opsional: VITE_API_URL (kosong = proxy Vite ke server lokal)
 npm install
 npm run dev
 ```

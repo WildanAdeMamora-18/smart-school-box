@@ -1,41 +1,52 @@
-import express from 'express';
-import cors from 'cors';
+import os from 'node:os';
 import { config } from './config.js';
 import { store } from './store/index.js';
-import { uploadsDir } from './store/memoryStore.js';
-import { metaRouter } from './routes/meta.js';
-import { packagesRouter } from './routes/packages.js';
-import { pinsRouter } from './routes/pins.js';
+import { createApp } from './app.js';
 import { mqtt } from './mqtt/client.js';
 import { handleBoxMessage } from './mqtt/handlers.js';
 
-const app = express();
+// Alamat jaringan komputer ini, untuk diisi di aplikasi HP (alamat server) dan firmware (MQTT_HOST).
+// Adapter virtual (WSL, Docker, VMware, VirtualBox) dilewati karena tidak terjangkau dari perangkat lain.
+function lanAddresses() {
+  const skip = /vEthernet|WSL|docker|VMware|VirtualBox|Loopback|Bluetooth/i;
+  return Object.entries(os.networkInterfaces())
+    .filter(([name]) => !skip.test(name))
+    .flatMap(([name, list]) => (list ?? []).filter((i) => i.family === 'IPv4' && !i.internal).map((i) => ({ name, ip: i.address })));
+}
 
-app.set('trust proxy', config.trustProxy);
-app.disable('x-powered-by');
-app.use(cors({ origin: config.webOrigin }));
-app.use(express.json({ limit: '10kb' }));
+// Di Windows dua proses Node bisa sama-sama mendengarkan port yang sama, jadi port yang dipakai harus
+// dicek dengan menghubungi server yang mungkin sudah berjalan (bukan mengandalkan galat EADDRINUSE).
+async function serverLainBerjalan() {
+  for (const host of ['127.0.0.1', '[::1]']) {
+    try {
+      const res = await fetch(`http://${host}:${config.port}/api/health`, { signal: AbortSignal.timeout(800) });
+      if (res.ok) return true;
+    } catch {
+      /* tidak ada yang menjawab di alamat ini */
+    }
+  }
+  return false;
+}
 
-app.use('/api', metaRouter);
-app.use('/api/packages', packagesRouter);
-app.use('/api', pinsRouter);
+if (await serverLainBerjalan()) {
+  console.error(`Server lain sudah berjalan di port ${config.port}. Hentikan dulu (Ctrl+C di terminalnya), lalu jalankan lagi.`);
+  console.error('Dua server sekaligus saling memutus koneksi MQTT (ID klien sama).');
+  process.exit(1);
+}
 
-// Foto demo disajikan dari disk hanya di mode demo.
-if (!config.useFirebase) app.use('/uploads', express.static(uploadsDir));
-
-app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint tidak ditemukan.' }));
-
-// eslint-disable-next-line no-unused-vars
-app.use((err, _req, res, _next) => {
-  if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'Ukuran foto maksimal 3 MB.' });
-  if (err.name === 'MulterError') return res.status(400).json({ error: 'Data yang dikirim tidak valid.' });
-  if (err.status) return res.status(err.status).json({ error: err.message });
-  console.error(err);
-  res.status(500).json({ error: 'Terjadi kesalahan pada server.' });
+const server = createApp().listen(config.port, () => {
+  console.log(`Server berjalan di http://localhost:${config.port} · mode: ${store.mode}`);
+  for (const { name, ip } of lanAddresses()) {
+    console.log(`  Dari HP/perangkat lain (${name}): http://${ip}:${config.port}  |  MQTT_HOST firmware: ${ip}`);
+  }
+  // MQTT baru disambungkan setelah port berhasil dipakai, supaya server kedua yang gagal start
+  // tidak sempat memutus koneksi server pertama (ID klien MQTT sama).
+  mqtt.start(handleBoxMessage);
 });
 
-mqtt.start(handleBoxMessage);
-
-app.listen(config.port, () => {
-  console.log(`Server berjalan di http://localhost:${config.port} · mode: ${store.mode}`);
+server.on('error', (err) => {
+  console.error(err.code === 'EADDRINUSE'
+    ? `Port ${config.port} sudah dipakai proses lain. Hentikan prosesnya atau ubah PORT di .env.`
+    : `Server gagal berjalan: ${err.message}`);
+  process.exit(1);
 });
