@@ -74,9 +74,10 @@ const int DOOR_CLOSED_LEVEL = LOW;
 const unsigned long MAX_UNLOCK_TIME = 8000;
 const unsigned long LOCK_DELAY_AFTER_CLOSE = 1000;
 
-const float JARAK_PAKET_CM = 25.0;
+const float JARAK_PAKET_CM = 20.0;           // sama dengan BOX_EMPTY_CM di server (kotak kosong bila jarak >= nilai ini)
 const unsigned long ULTRASONIC_INTERVAL = 250;
-const int PACKAGE_CONFIRM_READS = 3;       // bacaan beruntun sebelum paket dianggap masuk
+const int PACKAGE_CONFIRM_READS = 2;       // bacaan beruntun sebelum paket dianggap masuk (1 terlalu peka: tangan/bayangan sesaat)
+const unsigned long DOOR_CLOSE_SETTLE_MS = 1500;  // pintu harus tetap tertutup selama ini sebelum door_closed dikirim
 
 // ===============================
 // DATA
@@ -113,6 +114,16 @@ String clientId;
 bool doorUnlocked = false, doorWasOpened = false, waitingToLock = false;
 unsigned long unlockStart = 0, doorClosedTime = 0;
 float distanceAtUnlock = NAN;
+
+// Pemantau siklus pintu: dimulai saat PIN benar, berakhir saat door_closed terkirim. Sengaja TERPISAH dari
+// penguncian: door_closed dikirim begitu sensor magnet menunjukkan pintu tertutup dan stabil, bukan saat
+// solenoid terkunci (yang bisa terjadi karena batas waktu ketika pintu masih terbuka).
+bool closeWatch = false, openSeen = false, closeSettling = false;
+unsigned long closeSettleAt = 0;
+
+// Status sensor paket (HC-SR04), global agar bisa diselaraskan setelah pintu ditutup.
+bool paketAda = false;
+int presentReads = 0;
 
 String input = "";
 unsigned long lastKeyAt = 0;
@@ -386,6 +397,9 @@ static void disarmHardCut() {
 void unlockDoor(const char* type, const char* pinHash) {
   distanceAtUnlock = jarakAtauNan();               // ukur sebelum solenoid menyala (noise)
   doorWasOpened = (digitalRead(DOOR_PIN) != DOOR_CLOSED_LEVEL);
+  closeWatch = true;
+  openSeen = doorWasOpened;
+  closeSettling = false;
   queueEvent(type, pinHash, distanceAtUnlock, NAN, false);   // simpan saja; dikirim setelah kunci
   prefs.putUChar("unl", 1);
 
@@ -403,13 +417,14 @@ void lockDoor(const char* reason) {
   digitalWrite(SOLENOID_PIN, LOW);
   disarmHardCut();
   prefs.putUChar("unl", 0);
-  bool cycleDone = doorWasOpened;     // pintu sempat dibuka lalu ditutup
   unsigned long onMs = millis() - unlockStart;
   doorUnlocked = false;
   doorWasOpened = false;
   waitingToLock = false;
   logt("Pintu terkunci kembali: %s (solenoid ON selama %lu ms)", reason, onMs);
-  if (cycleDone) queueEvent("door_closed", nullptr, distanceAtUnlock, jarakAtauNan());
+  // Pintu tidak pernah dibuka: tidak ada door_closed. Bila sudah dibuka tapi belum tertutup, pemantau
+  // (closeWatch) tetap berjalan dan mengirim door_closed saat pintu benar-benar tertutup.
+  if (!openSeen) closeWatch = false;
 }
 
 // ===============================
@@ -698,6 +713,21 @@ void loop() {
     prevDoor = doorState;
     logt("Sensor pintu: %s", doorState == DOOR_CLOSED_LEVEL ? "TERTUTUP" : "TERBUKA");
   }
+  // door_closed: sensor magnet menunjukkan pintu dibuka lalu ditutup lagi dan stabil.
+  if (closeWatch) {
+    if (doorState != DOOR_CLOSED_LEVEL) { openSeen = true; closeSettling = false; }
+    else if (openSeen) {
+      if (!closeSettling) { closeSettling = true; closeSettleAt = millis(); }
+      else if (sejak(closeSettleAt) >= DOOR_CLOSE_SETTLE_MS) {
+        float after = jarakAtauNan();
+        closeWatch = false; openSeen = false; closeSettling = false;
+        queueEvent("door_closed", nullptr, distanceAtUnlock, after, !doorUnlocked);  // saat solenoid masih ON hanya disimpan
+        // Selaraskan sensor paket dengan isi kotak sekarang agar paket yang masih di dalam tidak dilaporkan sebagai package_in baru.
+        paketAda = (!isnan(after) && after > 2.0 && after < JARAK_PAKET_CM);
+        presentReads = 0;
+      }
+    }
+  }
   if (doorUnlocked) {
     static unsigned long lastBeat = 0;
     if (sejak(lastBeat) >= 1000) {                    // detak: celah waktu di log = program sempat macet
@@ -716,14 +746,12 @@ void loop() {
 
   // Sensor paket (HC-SR04)
   static unsigned long lastUltra = 0;
-  static bool paketAda = false;
-  static int presentReads = 0;
   static float lastEmptyCm = NAN;
   if (sejak(lastUltra) >= ULTRASONIC_INTERVAL) {
     lastUltra = millis();
     float jarak = bacaJarakCM();
     if (jarak > 2.0 && jarak < JARAK_PAKET_CM) {
-      if (!paketAda && !doorUnlocked && ++presentReads >= PACKAGE_CONFIRM_READS) {
+      if (!paketAda && !doorUnlocked && !closeWatch && ++presentReads >= PACKAGE_CONFIRM_READS) {
         paketAda = true;
         presentReads = 0;
         beepPattern(200, 0, 1);
@@ -731,7 +759,7 @@ void loop() {
       }
     } else {
       presentReads = 0;
-      if (jarak >= JARAK_PAKET_CM + 5.0) {
+      if (jarak >= JARAK_PAKET_CM + 5.0 && !closeWatch) {   // selama siklus pintu, diselaraskan saat door_closed
         paketAda = false;
         if (jarak < 900.0) lastEmptyCm = jarak;
       }

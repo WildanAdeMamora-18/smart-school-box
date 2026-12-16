@@ -74,3 +74,8 @@ Semua log memakai cap waktu `[detik.milidetik]`. Perintah (ketik huruf lalu Ente
 - **Aturan waktu:** selisih waktu SELALU memakai `sejak(t)` (memanggil `millis()` segar). Jangan menyimpan `millis()` di variabel lalu memakainya setelah memanggil fungsi lain (itu penyebab bug solenoid terkunci 1 ms).
 - Saat solenoid menyala (`doorUnlocked`), jangan menjalankan operasi yang bisa memblokir (kirim MQTT, tulis flash besar). Event hanya disimpan dan dikirim setelah kunci menutup.
 - Setiap perubahan logika pintu diuji dengan skenario: PIN benar tanpa membuka pintu (kunci menutup setelah 8 detik), buka lalu tutup (menutup 1 detik setelah tertutup), PIN salah 5 kali (lockout), WiFi/MQTT putus saat membuka.
+
+## door_closed dan sensor paket
+- `door_closed` dikirim begitu sensor magnet menunjukkan pintu dibuka lalu ditutup dan stabil 1,5 detik (`DOOR_CLOSE_SETTLE_MS`), bukan saat solenoid terkunci. Jarak ultrasonik saat itu (`distanceAfter`) dipakai server untuk menentukan kotak kosong atau masih berisi, jadi `JARAK_PAKET_CM` harus sama dengan `BOX_EMPTY_CM` di `server/.env` (bawaan 20).
+- Bila PIN dipakai tetapi pintu tidak pernah dibuka, tidak ada `door_closed` dan paket tidak ditandai diambil.
+- Setelah `door_closed`, status sensor paket diselaraskan dengan isi kotak agar paket yang masih di dalam tidak dilaporkan lagi sebagai `package_in`. `PACKAGE_CONFIRM_READS` = 2 mencegah satu bacaan sesaat memicu notifikasi.
